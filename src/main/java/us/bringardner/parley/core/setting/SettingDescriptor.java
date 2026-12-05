@@ -1,0 +1,323 @@
+package us.bringardner.parley.core.setting;
+
+import java.util.ArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.Collections;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import us.bringardner.parley.core.util.Durations;
+
+/**
+ * Everything there is to say about one setting of an object: its name, what it is for, what kind of
+ * value it takes, what it is when nobody has set it, and (so an object can configure itself) how to
+ * give the object a new value and how to read the one it has.
+ * <p>
+ * An object lists its settings in code, one level at a time: each class in a hierarchy adds its own
+ * descriptors to the list its super class made (see
+ * {@link us.bringardner.parley.core.util.AbstractCoreServer#getSettingDescriptors()}), as fsh's
+ * commands are listed. Nothing is read from a file.
+ * <p>
+ * A descriptor is made with {@link #builder(String, SettingType)}:
+ * <pre>
+ * SettingDescriptor.builder("backlog", SettingType.WHOLE_NUMBER)
+ *     .label("Listen backlog")
+ *     .description("How many connections may wait to be accepted.")
+ *     .defaultValue("0")
+ *     .min(0)
+ *     .setter(new Consumer&lt;String&gt;() {
+ *         public void accept(String value) {
+ *             setBacklog(Integer.parseInt(value));
+ *         }
+ *     })
+ *     .getter(new Supplier&lt;String&gt;() {
+ *         public String get() {
+ *             return String.valueOf(getBacklog());
+ *         }
+ *     })
+ *     .build()
+ * </pre>
+ * (A lambda does the same in one line: {@code .setter(value -> setBacklog(Integer.parseInt(value)))}.)
+ * <p>
+ * The setter and the getter belong to one object. A descriptor therefore comes from a particular
+ * object and is only used with it.
+ *
+ * @since 2.0.0
+ */
+public class SettingDescriptor {
+
+	private final String key;
+	private final SettingType type;
+	private final String label;
+	private final String description;
+	private final String defaultValue;
+	private final boolean required;
+	private final boolean advanced;
+	private final List<String> allowed;
+	private final Long min;
+	private final TimeUnit unit;
+	private final Long max;
+	private final Consumer<String> setter;
+	private final Supplier<String> getter;
+
+	protected SettingDescriptor(Builder b) {
+		this.key = b.key;
+		this.type = b.type;
+		this.label = b.label == null ? b.key : b.label;
+		this.description = b.description == null ? "" : b.description;
+		this.defaultValue = b.defaultValue;
+		this.required = b.required;
+		this.advanced = b.advanced;
+		this.allowed = Collections.unmodifiableList(new ArrayList<>(b.allowed));
+		this.min = b.min;
+		this.unit = b.unit;
+		this.max = b.max;
+		this.setter = b.setter;
+		this.getter = b.getter;
+	}
+
+	/**
+	 * @param key the setting's name without its prefix, such as {@code port}
+	 * @param type what kind of value it takes
+	 * @return a builder for the descriptor
+	 */
+	public static Builder builder(String key, SettingType type) {
+		return new Builder(key, type);
+	}
+
+	/** @return the name without the object's prefix, such as {@code port} */
+	public String getKey() {
+		return key;
+	}
+
+	/** @return what kind of value the setting takes */
+	public SettingType getType() {
+		return type;
+	}
+
+	/** @return a short name for a person to read, the key when none was given */
+	public String getLabel() {
+		return label;
+	}
+
+	/** @return what the setting is for, in a sentence or two; empty when none was given */
+	public String getDescription() {
+		return description;
+	}
+
+	/** @return the value when nobody sets it, null when there is none */
+	public String getDefaultValue() {
+		return defaultValue;
+	}
+
+	/** @return true if the object can't work until the setting has a value (a default is a value) */
+	public boolean isRequired() {
+		return required;
+	}
+
+	/** @return true for a setting most people never change, which a screen may hide behind "show more" */
+	public boolean isAdvanced() {
+		return advanced;
+	}
+
+	/** @return the words a {@link SettingType#CHOICE} may be, empty for any other type */
+	public List<String> getAllowed() {
+		return allowed;
+	}
+
+	/** @return what a number without a unit means in a {@link SettingType#TIME_SPAN}, and the unit of its min and max */
+	public TimeUnit getUnit() {
+		return unit;
+	}
+
+	/** @return the smallest a {@link SettingType#WHOLE_NUMBER} or {@link SettingType#TIME_SPAN} may be, null for no limit */
+	public Long getMin() {
+		return min;
+	}
+
+	/** @return the largest a {@link SettingType#WHOLE_NUMBER} or {@link SettingType#TIME_SPAN} may be, null for no limit */
+	public Long getMax() {
+		return max;
+	}
+
+	/**
+	 * @return the value the object has now, as it would be written in a properties file; null when
+	 *         the descriptor has no getter or the object has no value
+	 */
+	public String currentValue() {
+		return getter == null ? null : getter.get();
+	}
+
+	/**
+	 * Look for a reason a value can't be used. Only the descriptor's own rules are checked: its type,
+	 * its range, its allowed words. A rule that involves another setting is left to the object.
+	 *
+	 * @param value what the setting is to be, null or empty for no value
+	 * @return what is wrong with the value, null if nothing is
+	 */
+	public String check(String value) {
+		if( value == null || value.trim().isEmpty() ) {
+			if( required && defaultValue == null ) {
+				return "needs a value";
+			}
+			return null;
+		}
+		String v = value.trim();
+		switch (type) {
+		case WHOLE_NUMBER:
+			try {
+				return checkRange(Long.parseLong(v), v);
+			} catch (NumberFormatException e) {
+				return "\"" + v + "\" is not a whole number";
+			}
+		case TIME_SPAN:
+			try {
+				return checkRange(Durations.parse(v, unit), v);
+			} catch (IllegalArgumentException e) {
+				return e.getMessage();
+			}
+		case TRUE_FALSE:
+			if( !v.equalsIgnoreCase("true") && !v.equalsIgnoreCase("false") ) {
+				return "\"" + v + "\" is not true or false";
+			}
+			return null;
+		case CHOICE:
+			for(String word : allowed) {
+				if( word.equalsIgnoreCase(v) ) {
+					return null;
+				}
+			}
+			return "\"" + v + "\" is not one of " + String.join(", ", allowed);
+		default:
+			return null;
+		}
+	}
+
+	private String checkRange(long number, String shown) {
+		if( min != null && number < min ) {
+			return shown + " is below the smallest allowed, " + min;
+		}
+		if( max != null && number > max ) {
+			return shown + " is above the largest allowed, " + max;
+		}
+		return null;
+	}
+
+	/**
+	 * Give the object a value: check it, then hand it to the setter.
+	 *
+	 * @param value the value, as it is written in a properties file
+	 * @throws IllegalArgumentException if the value can't be used, or the descriptor has no setter
+	 */
+	public void apply(String value) {
+		String problem = check(value);
+		if( problem != null ) {
+			throw new IllegalArgumentException(key + ": " + problem);
+		}
+		if( setter == null ) {
+			throw new IllegalArgumentException(key + ": this setting can't be set on the object");
+		}
+		setter.accept(value == null ? null : value.trim());
+	}
+
+	@Override
+	public String toString() {
+		return key + " (" + type + ")";
+	}
+
+	/** Makes a {@link SettingDescriptor}. Only the key and the type are needed. */
+	public static class Builder {
+
+		private final String key;
+		private final SettingType type;
+		private String label;
+		private String description;
+		private String defaultValue;
+		private boolean required;
+		private boolean advanced;
+		private final List<String> allowed = new ArrayList<>();
+		private Long min;
+		private TimeUnit unit = TimeUnit.MILLISECONDS;
+		private Long max;
+		private Consumer<String> setter;
+		private Supplier<String> getter;
+
+		protected Builder(String key, SettingType type) {
+			if( key == null || key.trim().isEmpty() ) {
+				throw new IllegalArgumentException("A setting needs a name");
+			}
+			if( type == null ) {
+				throw new IllegalArgumentException("A setting needs a type: " + key);
+			}
+			this.key = key;
+			this.type = type;
+		}
+
+		public Builder label(String label) {
+			this.label = label;
+			return this;
+		}
+
+		public Builder description(String description) {
+			this.description = description;
+			return this;
+		}
+
+		public Builder defaultValue(String defaultValue) {
+			this.defaultValue = defaultValue;
+			return this;
+		}
+
+		public Builder required(boolean required) {
+			this.required = required;
+			return this;
+		}
+
+		public Builder advanced(boolean advanced) {
+			this.advanced = advanced;
+			return this;
+		}
+
+		/** The words a {@link SettingType#CHOICE} may be (any case is accepted, as settings are read) */
+		public Builder allowed(String... words) {
+			Collections.addAll(this.allowed, words);
+			return this;
+		}
+
+		/**
+		 * For a time span: what a number without a unit means, and the unit of min and max. Milliseconds
+		 * unless this says otherwise.
+		 */
+		public Builder unit(TimeUnit unit) {
+			this.unit = unit;
+			return this;
+		}
+
+		public Builder min(long min) {
+			this.min = min;
+			return this;
+		}
+
+		public Builder max(long max) {
+			this.max = max;
+			return this;
+		}
+
+		/** What gives the object a new value: it is called with the value as a String */
+		public Builder setter(Consumer<String> setter) {
+			this.setter = setter;
+			return this;
+		}
+
+		/** What reads the value the object has now, as a String */
+		public Builder getter(Supplier<String> getter) {
+			this.getter = getter;
+			return this;
+		}
+
+		public SettingDescriptor build() {
+			return new SettingDescriptor(this);
+		}
+	}
+}
