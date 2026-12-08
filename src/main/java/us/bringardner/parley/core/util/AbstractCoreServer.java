@@ -731,7 +731,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 		ret.add(SettingDescriptor.builder(PROPERTY_MAX_CONNECTIONS, SettingType.WHOLE_NUMBER)
 				.label("Most connections")
 				.description("The most connections open at once. 0 means no limit.")
-				.defaultValue(String.valueOf(DEFAULT_MAX_CONNECTIONS))
+				.defaultValue(String.valueOf(getDefaultMaxConnections()))
 				.min(0)
 				.setter(value -> setMaxConnections(Integer.parseInt(value)))
 				.getter(() -> String.valueOf(getMaxConnections()))
@@ -940,17 +940,29 @@ public abstract class AbstractCoreServer extends BaseThread  {
 	}
 
 	/**
-	 * @return the most connections {@link #tryAcquireConnection()} allows at once, 0 (or less) for no limit.
+	 * @return the most connections {@link #tryAcquireConnection()} allows at once, 0 (or less) for no limit,
+	 * from the {@value #PROPERTY_MAX_CONNECTIONS} property, else {@link #getDefaultMaxConnections()}
 	 */
 	public int getMaxConnections() {
 		if( maxConnections < 0 ) {
 			synchronized(this) {
 				if( maxConnections < 0 ) {
-					maxConnections = getIntProperty(propertyName(PROPERTY_MAX_CONNECTIONS), DEFAULT_MAX_CONNECTIONS);
+					maxConnections = Math.max(0, getIntProperty(propertyName(PROPERTY_MAX_CONNECTIONS), getDefaultMaxConnections()));
 				}
 			}
 		}
 		return maxConnections;
+	}
+
+	/**
+	 * The limit a server has when nothing sets one. A server that costs a thread (or more) for each
+	 * connection overrides it with a number above 0, so a flood of connections can't use up the machine
+	 * unless the deployer allows it.
+	 *
+	 * @return {@value #DEFAULT_MAX_CONNECTIONS} (no limit), the default of this class
+	 */
+	protected int getDefaultMaxConnections() {
+		return DEFAULT_MAX_CONNECTIONS;
 	}
 
 	/**
