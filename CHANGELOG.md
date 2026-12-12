@@ -2,6 +2,20 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-12: ExpiringCache, a shared bounded cache with a lifetime for each answer)
+
+- **`us.bringardner.parley.core.cache.ExpiringCache<K, V>`** keeps answers for a time of their own, holds at most `maxEntries`
+  and pushes out the one used least recently, so the caches that were written by hand in each module can share one tested
+  behavior. "There is none" (a null value) is an answer and is kept like any other, so a lookup that found nothing is not repeated
+  until its time runs out. The read helper `get(key, foundNanos, noneNanos, loader)` asks the cache, runs the loader outside the
+  lock on a miss, keeps what it returns, and keeps nothing when it throws; a second form takes a predicate for a "none" that is not
+  null (an empty set). `clear()` starts a new generation, and an answer that was read before the clear is not kept, so a change
+  made while a read was on its way back cannot bring back what it replaced. Lifetimes use `System.nanoTime` (or a clock given to
+  the constructor, for tests), so a change to the system time does not shift them; `FOREVER_NANOS` is a lifetime for a cache
+  that is bounded only by size. `stats()` gives the hits, misses (an expired answer is a miss) and evictions, counted inside the
+  cache's lock at no measurable cost, with the size and `maxEntries`. A null key is refused. It needs nothing outside the JDK and
+  runs on Java 11. No existing cache has moved onto it yet.
+
 ### Added (2026-12-02: requireTls is a setting of every server)
 
 - **`requireTls`** (true or false, default false): refuse logins on a connection that is not using TLS. `isRequireTls()` reads the
