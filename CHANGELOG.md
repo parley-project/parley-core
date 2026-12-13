@@ -54,6 +54,48 @@
   `loginTimeLimit=0` keeps the old behavior of no limit. It applies only where a login is required and the server applies it
   (parley-net's servers); a server with no login is not affected.
 
+### Added (2026-12-13: writeTimeout, a write that makes no progress is cut off)
+
+- **`writeTimeout`** (default `1m`, `0` turns it off) is a setting of every server (`AbstractCoreServer`) and client
+  (`SocketClient`), described like the others. A Java socket has one timeout, and it covers reads and accepts only: a write to a
+  peer that stops reading held the writing thread until TCP gave up, which can be a very long time and is the same for a
+  `SSLSocket`. `guardWrites(socket, out)` (on `AbstractCoreServer`, `SocketClient` and `SocketOptions.guard`) returns a
+  `WriteTimeoutOutputStream` that writes in 16 KB pieces, and a single shared watchdog thread (`parley-write-watchdog`, started
+  when a stream is guarded and ended when none are left) closes the socket when one piece has not been accepted in time. The
+  blocked write then fails with a `SocketTimeoutException` that says the peer is not reading. The socket is closed with a linger of
+  0 on a short-lived thread, because closing a TLS socket whose write is blocked would otherwise wait for that write. It protects
+  nothing until a server or client calls `guardWrites` on the stream it writes to; `getSocketTimeout`'s Javadoc no longer claims to
+  limit writes. (Closing a blocked secure socket this way was checked on JDK 21 only.)
+
+### Added (2026-12-13: reloadKeyStore, renew a certificate without restarting)
+
+- **`SecureBaseObject.reloadKeyStore()`** reads the key store again and the next TLS handshake uses its keys, including on a
+  listening secure socket, so a renewed certificate needs no restart and no connection is dropped. The keys are served through a
+  delegating key manager (`ReloadableKeyManager`); nothing runs in the background and nothing watches the file, the application
+  calls it (from an admin action, a signal handler or a timer of its own). It returns `true` when the keys now in use differ from the
+  ones before and `false` when the key store has the same certificates. A key store that can't be read (wrong password, file gone,
+  no keys where there were keys) leaves the keys in use, logs a WARN with the cause (never the password) and throws an
+  `IOException`. Each successful reload is logged at INFO. It throws `IllegalStateException` when there is nothing to reload: the
+  key store name or password is not set, or the key managers or `SSLContext` were given with `setKeyManagers` or `setSSLContext`.
+  Connections already open keep the keys they were made with.
+
+### Fixed (2026-12-13: a server's listening socket is closed however its thread ends)
+
+- **`BaseThread.afterRun()`** is a new hook that runs when `run()` returns or throws, before `isRunning()` goes false (if both
+  throw, the hook's exception is attached to the first as suppressed). `AbstractCoreServer` overrides it to close the listening
+  socket, so an `Error` that ends the accept loop no longer leaves a port that is open and accepts nothing. A subclass that
+  overrides `afterRun()` should call `super.afterRun()`.
+
+### Changed (2026-12-13: a server with TLS set up must have a usable key store when it starts)
+
+- **A server that is secure, has `requireTls` on, or has a key store name or password set refuses to start when the key store
+  can't be used.** `checkSettings` adds a problem that names the setting and the cause (file not found, wrong password, no keys),
+  so it is reported with the other problems and the server doesn't start. Before, such a server started and quietly offered no
+  TLS (or failed every handshake). A server with none of these settings starts as before and just doesn't offer TLS, so check a
+  deployment's key store settings before you upgrade. `SecureBaseObject` has `getTlsProblem()` (why TLS can't be offered, never
+  showing the password) and `isKeyStoreConfigured()`, and `isTlsAvailable()` now logs the cause at WARN when a key store was
+  configured but doesn't work (it logged at debug, which nobody sees at the default level).
+
 ### Added (2026-12-12: ExpiringCache, a shared bounded cache with a lifetime for each answer)
 
 - **`us.bringardner.parley.core.cache.ExpiringCache<K, V>`** keeps answers for a time of their own, holds at most `maxEntries`
