@@ -203,6 +203,11 @@ public class TestReloadKeyStore {
 		}
 	}
 
+	/** Reload with the INFO line the reload logs kept out of the test output */
+	private static boolean reload(SecureBaseObject who) throws Exception {
+		return quiet(who, who::reloadKeyStore);
+	}
+
 	@Test
 	public void testARunningSecureServerOffersTheRenewedCertificateWithoutRestarting() throws Exception {
 		File live = live(storeOne);
@@ -216,7 +221,7 @@ public class TestReloadKeyStore {
 		put(live, storeTwo);
 		assertEquals("CN=one", certificateName(client, port), "Nothing changes until the reload is asked for");
 
-		server.reloadKeyStore();
+		assertTrue(reload(server), "The certificate is a different one");
 
 		assertEquals("CN=two", certificateName(client, port));
 		assertEquals(port, server.getLocalPort(), "The same port");
@@ -246,7 +251,7 @@ public class TestReloadKeyStore {
 
 		//  and a good file is taken once it is there
 		put(live, storeTwo);
-		server.reloadKeyStore();
+		assertTrue(reload(server), "The certificate is a different one");
 		assertEquals("CN=two", certificateName(client, port));
 	}
 
@@ -329,7 +334,7 @@ public class TestReloadKeyStore {
 			}
 			for(int i = 0; i < 6; i++) {
 				put(live, i % 2 == 0 ? storeTwo : storeOne);
-				server.reloadKeyStore();
+				reload(server);
 			}
 			for(Future<String> f : results) {
 				assertEquals("ok", f.get(WAIT_SECONDS, TimeUnit.SECONDS));
@@ -349,7 +354,7 @@ public class TestReloadKeyStore {
 		sbo.setKeyStoreFileName(live.getAbsolutePath());
 		sbo.setKeyStorePassword(PASSWORD);
 
-		sbo.reloadKeyStore();
+		assertTrue(reload(sbo), "Nothing was in use before, so the keys are new");
 		assertTrue(sbo.isTlsAvailable());
 		assertNotNull(sbo.getSSLContext());
 		assertNull(sbo.getTlsProblem());
@@ -370,9 +375,29 @@ public class TestReloadKeyStore {
 		}));
 
 		put(live, storeOne);
-		sbo.reloadKeyStore();
+		reload(sbo);
 		assertTrue(sbo.isTlsAvailable());
 		assertNotNull(sbo.getSSLContext());
+	}
+
+	@Test
+	public void testReloadingTheSameCertificatesSaysNothingChanged() throws Exception {
+		File live = live(storeOne);
+		Server server = start(live);
+		int port = server.getLocalPort();
+		SSLContext client = trustAll();
+
+		//  the file is replaced by a copy of itself, as a renewal tool that renewed nothing would
+		put(live, storeOne);
+		assertFalse(reload(server), "Same aliases, same certificates");
+		assertEquals("CN=one", certificateName(client, port));
+
+		put(live, storeTwo);
+		assertTrue(reload(server));
+		assertFalse(reload(server), "The second reload of the same file changes nothing");
+		put(live, storeOne);
+		assertTrue(reload(server), "Back to the first one is a change too");
+		assertEquals("CN=one", certificateName(client, port));
 	}
 
 	@Test
@@ -413,7 +438,7 @@ public class TestReloadKeyStore {
 		Server server = start(one);
 		int port = server.getLocalPort();
 		SSLContext client = trustAll();
-		server.reloadKeyStore();
+		reload(server);
 		assertEquals("CN=one", certificateName(client, port));
 
 		//  pointing the object at another file is a change of settings: the next SSLContext uses it

@@ -50,16 +50,54 @@ class ReloadableKeyManager extends X509ExtendedKeyManager {
 		current = other.current;
 	}
 
-	/** @return true if the keys have at least one alias of any key type */
-	boolean hasKeys() {
+	private static final String[] KEY_TYPES = {"RSA", "EC", "DSA", "RSASSA-PSS", "EdDSA", "Ed25519", "Ed448"};
+
+	/** @return the aliases of every key type the keys have, in order and each once */
+	private java.util.SortedSet<String> aliases() {
 		X509KeyManager m = current;
-		for(String type : new String[] {"RSA", "EC", "DSA", "RSASSA-PSS", "EdDSA", "Ed25519", "Ed448"}) {
+		java.util.SortedSet<String> ret = new java.util.TreeSet<>();
+		for(String type : KEY_TYPES) {
 			String[] aliases = m.getServerAliases(type, null);
-			if( aliases != null && aliases.length > 0 ) {
-				return true;
+			if( aliases != null ) {
+				ret.addAll(java.util.Arrays.asList(aliases));
 			}
 		}
-		return false;
+		return ret;
+	}
+
+	/** @return true if the keys have at least one alias of any key type */
+	boolean hasKeys() {
+		return !aliases().isEmpty();
+	}
+
+	/**
+	 * @return a value that is the same for keys that have the same aliases with the same certificate chains 
+	 * and differs when an alias or any certificate differs (a SHA-256 of them, as hex)
+	 */
+	String fingerprint() {
+		X509KeyManager m = current;
+		try {
+			java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+			for(String alias : aliases()) {
+				digest.update(alias.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+				digest.update((byte)0);
+				X509Certificate[] chain = m.getCertificateChain(alias);
+				if( chain != null ) {
+					for(X509Certificate cert : chain) {
+						digest.update(cert.getEncoded());
+					}
+				}
+				digest.update((byte)0);
+			}
+			StringBuilder hex = new StringBuilder();
+			for(byte b : digest.digest()) {
+				hex.append(Character.forDigit((b >> 4) & 0xf, 16)).append(Character.forDigit(b & 0xf, 16));
+			}
+			return hex.toString();
+		} catch (java.security.GeneralSecurityException e) {
+			//  can't be compared, so it is taken as different
+			return "unknown-" + System.nanoTime();
+		}
 	}
 
 	@Override

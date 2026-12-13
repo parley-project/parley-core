@@ -478,14 +478,20 @@ public class SecureBaseObject extends BaseObject {
 	 * with the cause is thrown, so whoever asked knows. 
 	 * <p>
 	 * Nothing calls this by itself: the caller knows when a certificate was renewed.
+	 * <p>
+	 * A normal return means the keys read from the key store are the ones in use now. It is logged at INFO
+	 * (and the result says) whether they differ from the ones used before.
 	 * 
+	 * @return true if the keys now in use differ from the ones used before (an alias or a certificate chain 
+	 * is not the same, or there were no keys before). false is not a failure: the key store was read and has the same 
+	 * certificates, so nothing changed (a failure is an exception).
 	 * @throws IOException if the key store couldn't be used (the cause has the details)
 	 * @throws IllegalStateException if there is nothing to reload: the key store name or password is not set, or 
 	 * the key managers or the SSLContext were given with setKeyManagers or setSSLContext, so they don't come from 
 	 * the key store 
 	 * @since 2.0.1
 	 */
-	public void reloadKeyStore() throws IOException {
+	public boolean reloadKeyStore() throws IOException {
 		synchronized(this) {
 			KeyManager[] current = keyManagers;
 			boolean built = current != null && current.length > 0;
@@ -499,6 +505,7 @@ public class SecureBaseObject extends BaseObject {
 			}
 
 			char[] passphrase = password.toCharArray();
+			boolean changed;
 			try {
 				if( !built ) {
 					//  Nothing with keys in use yet: build it from the file as it is now. A failure leaves 
@@ -511,6 +518,7 @@ public class SecureBaseObject extends BaseObject {
 					}
 					//  An SSLContext made without keys must be made again
 					resetSecurityContext();
+					changed = true;
 				} else {
 					KeyStore ks = loadKeyStore(passphrase);
 					KeyManager[] km = buildKeyManagers(ks, passphrase);
@@ -520,6 +528,7 @@ public class SecureBaseObject extends BaseObject {
 						//  Most likely the wrong file, or one that is half done: keep what works
 						throw new IOException("The key store has no keys.");
 					}
+					changed = fresh != null && !fresh.fingerprint().equals(old.fingerprint());
 					if( fresh != null ) {
 						old.replace(fresh);
 					}
@@ -527,6 +536,9 @@ public class SecureBaseObject extends BaseObject {
 				}
 				//  Whether TLS can be offered was worked out from the old file
 				tlsAvailable = null;
+				logInfo("The key store (" + propertyName(PROPERTY_KEY_STORE_NAME) + "=" + getKeyStoreFileName() + ") was reloaded: " 
+						+ (changed ? "the keys are different, the new ones are used from the next handshake." : "the keys are the same as before."));
+				return changed;
 			} catch (GeneralSecurityException | IOException | RuntimeException e) {
 				String why = describe(e);
 				String hint = isWrongPassword(e) ? " (is " + propertyName(PROPERTY_PASS_PHRASE) + " right?)" : "";
