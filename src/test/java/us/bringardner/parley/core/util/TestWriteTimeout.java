@@ -132,7 +132,9 @@ public class TestWriteTimeout {
 	@Test
 	public void testAPeerThatReadsSlowlyIsNeverCutOffHoweverLongTheWriteTakes() throws Exception {
 		Pair p = pair();
-		//  the peer takes 32 KB every 40 ms: a read gets what the small buffers hold (about 300 KB/s), so 640 KB takes about 2 seconds, three times the timeout
+		//  The peer takes 32 KB every 40 ms (under 1 MB/s). The writer writes for 4 times the timeout, whatever the socket
+		//  buffers hold (they differ a lot between systems): once they are full each write waits for the peer, and none waits
+		//  for as long as the timeout, so the stream must never cut it off.
 		AtomicLong read = new AtomicLong();
 		pool.submit(() -> {
 			try(InputStream in = p.server.getInputStream()) {
@@ -147,15 +149,26 @@ public class TestWriteTimeout {
 			}
 			return null;
 		});
-		long total = 640L * 1024;
-		WriteTimeoutOutputStream out = new WriteTimeoutOutputStream(p.client, p.client.getOutputStream(), 600);
+		int timeout = 600;
+		WriteTimeoutOutputStream out = new WriteTimeoutOutputStream(p.client, p.client.getOutputStream(), timeout);
+		byte[] chunk = new byte[32 * 1024];
 		long start = System.nanoTime();
-		assertEquals(total, pool.submit(writeAll(out, total)).get(WAIT_SECONDS, TimeUnit.SECONDS));
+		long end = start + TimeUnit.MILLISECONDS.toNanos(4L * timeout);
+		int waited = 0;
+		while( System.nanoTime() < end ) {
+			long one = System.nanoTime();
+			out.write(chunk);
+			if( System.nanoTime() - one > TimeUnit.MILLISECONDS.toNanos(20) ) {
+				waited++;
+			}
+		}
 		long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
 
 		assertFalse(out.isTimedOut());
 		assertFalse(p.client.isClosed());
-		assertTrue(ms > 1200, "The write was meant to take much longer than the timeout, took "+ms+" ms");
+		assertTrue(ms >= 4L * timeout, "The write went on for much longer than the timeout, "+ms+" ms");
+		assertTrue(waited > 0, "The writes did wait for the peer, so the test tried what it means to");
+		assertTrue(read.get() > 0, "The peer was reading");
 		out.close();
 	}
 
