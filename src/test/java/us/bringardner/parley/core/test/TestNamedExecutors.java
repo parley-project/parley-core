@@ -11,9 +11,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -141,5 +143,130 @@ public class TestNamedExecutors {
 		assertEquals(Thread.State.NEW, n.getState());
 		assertEquals("NotYet", n.getName());
 		assertThrows(NullPointerException.class, () -> NamedExecutors.newThread("x", null));
+	}
+
+	// ---------- the bounded forms ----------
+
+	/** A task that runs until it is let go; says when it has begun */
+	private static Runnable holds(CountDownLatch begun, CountDownLatch go) {
+		return () -> {
+			begun.countDown();
+			try {
+				go.await(10, TimeUnit.SECONDS);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		};
+	}
+
+	@Test
+	public void aBoundedCachedPoolRefusesTheTaskPastItsLimit() throws Exception {
+		ThreadPoolExecutor e = keep(NamedExecutors.cached("BoundedCached", 2));
+		CountDownLatch begun = new CountDownLatch(2);
+		CountDownLatch go = new CountDownLatch(1);
+		try {
+			e.execute(holds(begun, go));
+			e.execute(holds(begun, go));
+			assertTrue(begun.await(5, TimeUnit.SECONDS), "both ran at once");
+			assertThrows(RejectedExecutionException.class, () -> e.execute(() -> {
+			}));
+			assertEquals(2, e.getMaximumPoolSize());
+			assertEquals(0, e.getQueue().size(), "it has no queue");
+		} finally {
+			go.countDown();
+		}
+		// a thread is free again once a task ends
+		long end = System.currentTimeMillis() + 5000;
+		while (e.getActiveCount() > 0 && System.currentTimeMillis() < end) {
+			Thread.sleep(10);
+		}
+		Thread t = runOn(e);
+		assertTrue(t.getName().startsWith("BoundedCached"));
+		assertTrue(t.isDaemon());
+	}
+
+	@Test
+	public void aBoundedFixedPoolRunsQueuesAndThenRefuses() throws Exception {
+		ThreadPoolExecutor e = keep(NamedExecutors.fixed("BoundedFixed", 1, Duration.ofSeconds(30), 1));
+		CountDownLatch begun = new CountDownLatch(1);
+		CountDownLatch go = new CountDownLatch(1);
+		List<Integer> order = Collections.synchronizedList(new ArrayList<Integer>());
+		try {
+			e.execute(() -> {
+				holds(begun, go).run();
+				order.add(1);
+			});
+			assertTrue(begun.await(5, TimeUnit.SECONDS));
+			e.execute(() -> order.add(2)); // waits in the queue
+			assertEquals(1, e.getQueue().size());
+			assertThrows(RejectedExecutionException.class, () -> e.execute(() -> order.add(3)));
+		} finally {
+			go.countDown();
+		}
+		long end = System.currentTimeMillis() + 5000;
+		while (order.size() < 2 && System.currentTimeMillis() < end) {
+			Thread.sleep(10);
+		}
+		assertEquals(List.of(1, 2), order, "the queued task ran after the first, and the refused one never ran");
+		assertTrue(e.allowsCoreThreadTimeOut());
+		assertTrue(runOn(e).getName().startsWith("BoundedFixed"));
+	}
+
+	@Test
+	public void aBoundedPoolsRefusalCanBeChanged() throws Exception {
+		ThreadPoolExecutor e = keep(NamedExecutors.fixed("Handled", 1, Duration.ofSeconds(30), 1));
+		AtomicInteger refused = new AtomicInteger();
+		e.setRejectedExecutionHandler((r, ex) -> refused.incrementAndGet());
+		CountDownLatch begun = new CountDownLatch(1);
+		CountDownLatch go = new CountDownLatch(1);
+		try {
+			e.execute(holds(begun, go));
+			assertTrue(begun.await(5, TimeUnit.SECONDS));
+			e.execute(() -> {
+			});
+			e.execute(() -> {
+			}); // full: goes to the handler, nothing is thrown
+			assertEquals(1, refused.get());
+		} finally {
+			go.countDown();
+		}
+	}
+
+	@Test
+	public void theBoundedFormsRefuseBadArguments() {
+		assertThrows(IllegalArgumentException.class, () -> NamedExecutors.cached("Bad", 0));
+		assertThrows(IllegalArgumentException.class, () -> NamedExecutors.cached("Bad", -1));
+		assertThrows(IllegalArgumentException.class, () -> NamedExecutors.fixed("Bad", 0, Duration.ofSeconds(1), 1));
+		assertThrows(IllegalArgumentException.class, () -> NamedExecutors.fixed("Bad", 1, Duration.ofSeconds(1), 0));
+		assertThrows(NullPointerException.class, () -> NamedExecutors.fixed("Bad", 1, null, 1));
+	}
+
+	@Test
+	public void theUnboundedFormsStillTakeAnyNumberOfTasks() throws Exception {
+		ThreadPoolExecutor fixed = keep(NamedExecutors.fixed("Unbounded", 1));
+		CountDownLatch begun = new CountDownLatch(1);
+		CountDownLatch go = new CountDownLatch(1);
+		try {
+			fixed.execute(holds(begun, go));
+			assertTrue(begun.await(5, TimeUnit.SECONDS));
+			for (int i = 0; i < 1000; i++) {
+				fixed.execute(() -> {
+				});
+			}
+			assertEquals(1000, fixed.getQueue().size(), "nothing was refused");
+		} finally {
+			go.countDown();
+		}
+		ExecutorService cached = keep(NamedExecutors.cached("UnboundedCached"));
+		CountDownLatch all = new CountDownLatch(20);
+		CountDownLatch release = new CountDownLatch(1);
+		try {
+			for (int i = 0; i < 20; i++) {
+				cached.execute(holds(all, release));
+			}
+			assertTrue(all.await(10, TimeUnit.SECONDS), "20 tasks ran at the same time, one thread each");
+		} finally {
+			release.countDown();
+		}
 	}
 }

@@ -5,7 +5,9 @@ import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -65,7 +67,9 @@ public final class NamedExecutors {
 
 	/**
 	 * @param name the threads' name, then name-2, name-3 ...
-	 * @return an executor that makes a thread for a task when none is free and lets one go after 60 seconds idle
+	 * @return an executor that makes a thread for a task when none is free and lets one go after 60 seconds idle. <b>It has no
+	 *         limit</b>: a burst of tasks makes a thread for each, so work that arrives from outside (connections, requests) should
+	 *         use {@link #cached(String, int)}
 	 */
 	public static ExecutorService cached(String name) {
 		return Executors.newCachedThreadPool(new NamedThreadFactory(name));
@@ -74,7 +78,9 @@ public final class NamedExecutors {
 	/**
 	 * @param name the threads' name, then name-2, name-3 ...
 	 * @param threads how many threads run tasks; the others wait in a queue
-	 * @return an executor of that many threads, which stay until it is shut down
+	 * @return an executor of that many threads, which stay until it is shut down. <b>Its queue has no limit</b>: tasks that arrive
+	 *         faster than they finish wait for ever and use memory without end, so work that arrives from outside should use
+	 *         {@link #fixed(String, int, Duration, int)}
 	 */
 	public static ThreadPoolExecutor fixed(String name, int threads) {
 		int n = Math.max(1, threads);
@@ -85,11 +91,57 @@ public final class NamedExecutors {
 	 * @param name the threads' name, then name-2, name-3 ...
 	 * @param threads how many threads run tasks at most; the others wait in a queue
 	 * @param idle how long a thread with nothing to do lives before it ends (new ones are made when there is work)
-	 * @return an executor of that many threads, whose idle threads end
+	 * @return an executor of that many threads, whose idle threads end. <b>Its queue has no limit</b>; see
+	 *         {@link #fixed(String, int, Duration, int)} for one that has
 	 */
 	public static ThreadPoolExecutor fixed(String name, int threads, Duration idle) {
 		ThreadPoolExecutor ret = fixed(name, threads);
 		ret.setKeepAliveTime(Math.max(1, Objects.requireNonNull(idle, "idle").toMillis()), TimeUnit.MILLISECONDS);
+		ret.allowCoreThreadTimeOut(true);
+		return ret;
+	}
+
+	/**
+	 * A cached executor that has a limit: it makes a thread for a task when none is free, up to {@code maxThreads}, and lets one go
+	 * after 60 seconds idle. It has no queue, so a task that arrives when {@code maxThreads} threads are busy is refused. The
+	 * executor throws {@link RejectedExecutionException} to the thread that submits it; the caller decides what to do (a server
+	 * can close the connection with a "busy" reply). {@link ThreadPoolExecutor#setRejectedExecutionHandler} changes that.
+	 *
+	 * @param name the threads' name, then name-2, name-3 ...
+	 * @param maxThreads the most threads that run at once; 1 or more
+	 * @return an executor of at most that many threads
+	 * @throws IllegalArgumentException if maxThreads is less than 1
+	 */
+	public static ThreadPoolExecutor cached(String name, int maxThreads) {
+		if (maxThreads < 1) {
+			throw new IllegalArgumentException("maxThreads must be at least 1: " + maxThreads);
+		}
+		return new ThreadPoolExecutor(0, maxThreads, 60, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(), new NamedThreadFactory(name));
+	}
+
+	/**
+	 * A fixed executor whose queue has a limit: at most {@code threads} tasks run and at most {@code maxQueued} wait, and a task
+	 * that arrives when both are full is refused. The executor throws {@link RejectedExecutionException} to the thread that submits
+	 * it; the caller decides what to do. {@link ThreadPoolExecutor#setRejectedExecutionHandler} changes that.
+	 *
+	 * @param name the threads' name, then name-2, name-3 ...
+	 * @param threads how many threads run tasks; 1 or more
+	 * @param idle how long a thread with nothing to do lives before it ends (new ones are made when there is work)
+	 * @param maxQueued how many tasks wait for a thread; 1 or more
+	 * @return an executor of that many threads, with room for that many waiting tasks
+	 * @throws IllegalArgumentException if threads or maxQueued is less than 1
+	 * @throws NullPointerException if idle is null
+	 */
+	public static ThreadPoolExecutor fixed(String name, int threads, Duration idle, int maxQueued) {
+		if (threads < 1) {
+			throw new IllegalArgumentException("threads must be at least 1: " + threads);
+		}
+		if (maxQueued < 1) {
+			throw new IllegalArgumentException("maxQueued must be at least 1: " + maxQueued);
+		}
+		long keepAlive = Math.max(1, Objects.requireNonNull(idle, "idle").toMillis());
+		ThreadPoolExecutor ret = new ThreadPoolExecutor(threads, threads, keepAlive, TimeUnit.MILLISECONDS,
+				new LinkedBlockingQueue<Runnable>(maxQueued), new NamedThreadFactory(name));
 		ret.allowCoreThreadTimeOut(true);
 		return ret;
 	}

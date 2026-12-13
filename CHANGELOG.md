@@ -2,6 +2,16 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-13: NamedExecutors has bounded forms)
+
+- **`NamedExecutors.cached(name, maxThreads)`** and **`NamedExecutors.fixed(name, threads, idle, maxQueued)`** make an executor
+  with a limit. The first makes a thread for a task when none is free, up to `maxThreads`, and has no queue; the second runs
+  `threads` tasks and lets `maxQueued` wait. A task that arrives when the executor is full is refused with a
+  `RejectedExecutionException` thrown to the thread that submits it, so a server can answer "busy" and close the connection,
+  and `setRejectedExecutionHandler` on the returned `ThreadPoolExecutor` changes that. The existing `cached(name)`,
+  `fixed(name, threads)` and `fixed(name, threads, idle)` are unchanged and have no limit (a burst makes a thread for each task;
+  tasks that arrive faster than they finish queue without end), which their Javadoc now says, with a pointer to the bounded forms.
+
 ### Changed (2026-12-13: ExpiringCache loads each key once at a time, and can keep a failure)
 
 - **One load per key.** When several threads miss on the same key together through `ExpiringCache.get(key, foundNanos, noneNanos,
