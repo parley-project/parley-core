@@ -2,6 +2,22 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Changed (2026-12-13: ExpiringCache loads each key once at a time, and can keep a failure)
+
+- **One load per key.** When several threads miss on the same key together through `ExpiringCache.get(key, foundNanos, noneNanos,
+  loader)` (or its other forms), the first runs the loader and the others wait for its answer, so a popular key that expires under
+  load asks the source once, not once per thread. Until now each thread loaded it and the later put won. The waiting threads get the
+  same answer, or the same exception if the loader throws. Different keys still load in parallel. A waiter that is interrupted stops
+  waiting and loads the key itself (its interrupt stays set), and when the thread that was loading is interrupted the waiters do
+  not inherit that: one of them loads the key again. The loader still runs outside the lock, and `clear()` still means an answer
+  read before it is not kept (the waiters get that answer, as the loading thread does).
+- **`failureNanos`.** New forms `get(key, foundNanos, noneNanos, failureNanos, loader)` and `get(key, foundNanos, noneNanos,
+  failureNanos, loader, none)` keep an `Exception` the loader throws for `failureNanos`: until then every caller for the key gets
+  that same exception object, with its original stack trace, and the source is not asked, so callers do not each wait out the
+  timeout of a source that is down. The existing forms use 0, which keeps nothing, so a caller that does not opt in behaves as
+  before. An `Error`, an `InterruptedException` and a failure that arrives after a `clear()` are never kept. A failure served
+  from the cache counts as a hit; `get(key)` does not return one, and it is not "there is none".
+
 ### Changed (2026-12-13: loginTimeLimit defaults to 2 minutes)
 
 - **`loginTimeLimit`** now defaults to 2 minutes (`DEFAULT_LOGIN_TIME_LIMIT` is 120000 ms, it was 0, no limit). The read timeout

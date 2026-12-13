@@ -24,6 +24,7 @@
  */
 package us.bringardner.parley.core.cache;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -45,11 +46,20 @@ import java.util.function.Predicate;
  * for the caller.</li>
  * <li><b>Time.</b> {@link System#nanoTime()} unless a clock is given, so a change to the system time does not shift a lifetime.</li>
  * <li><b>Threads.</b> Safe for any number of threads. One lock guards the map and is held only for a single map operation, never
- * while a {@link Loader} runs. Two threads that miss on the same key together both load it, and the later put wins.</li>
- * <li><b>Counts.</b> Hits, misses and evictions are counted inside the lock; see {@link #stats()}.</li>
+ * while a {@link Loader} runs.</li>
+ * <li><b>One load per key.</b> When several threads miss on the same key together through
+ * {@link #get(Object, long, long, Loader)} (or its other forms), the first runs the loader and the others wait for its answer, so
+ * the source is asked once. They get the same answer, or the same exception if the loader throws. Different keys load in parallel.
+ * A thread that is interrupted while it waits stops waiting and loads the key itself, and when the thread that was loading is
+ * interrupted, the waiters do not inherit that: one of them loads the key again.</li>
+ * <li><b>Counts.</b> Hits, misses and evictions are counted inside the lock; see {@link #stats()}. An exception that is served from
+ * the cache is a hit.</li>
+ * <li><b>Failures.</b> A failure is not kept unless the caller asks: {@link #get(Object, long, long, Loader)} keeps nothing when
+ * its loader throws, so the next caller asks the source again. A caller that gives a {@code failureNanos}, as in
+ * {@link #get(Object, long, long, long, Loader)}, has the exception kept for that long, and until it expires every caller for the
+ * key gets that same exception object (with its original stack trace) and the source is not asked. Only an {@link Exception} is kept;
+ * an {@link Error} and an {@link InterruptedException} are not. A caller that uses {@link #put} keeps only what it chooses to put.</li>
  * </ul>
- * A failure is never kept: {@link #get(Object, long, long, Loader)} keeps nothing when its loader throws, and a caller that
- * uses {@link #put} keeps only what it chooses to put.
  * <p>
  * The cache holds the object it is given, not a copy; a caller that hands out a collection should put an unmodifiable one.
  *
@@ -67,10 +77,12 @@ public class ExpiringCache<K, V> {
 	public static class Kept<V> {
 		private final V value;
 		private final long expiresAt;
+		private final Exception failure;
 
-		private Kept(V value, long expiresAt) {
+		private Kept(V value, long expiresAt, Exception failure) {
 			this.value = value;
 			this.expiresAt = expiresAt;
+			this.failure = failure;
 		}
 
 		/** @return the answer; null when the source had none */
@@ -149,9 +161,18 @@ public class ExpiringCache<K, V> {
 		}
 	}
 
+	/** A load that is running, and what the threads that wait for it get */
+	private static final class Flight<V> {
+		private boolean done;
+		private boolean retry;
+		private V value;
+		private Throwable failure;
+	}
+
 	private final int maxEntries;
 	private final LongSupplier nanoClock;
 	private final Map<K, Kept<V>> entries;
+	private final Map<K, Flight<V>> loading = new HashMap<>();
 	private long generation;
 	private long hits;
 	private long misses;
@@ -207,6 +228,13 @@ public class ExpiringCache<K, V> {
 	 * @throws NullPointerException if key is null
 	 */
 	public synchronized Kept<V> get(K key) {
+		return lookup(key, false);
+	}
+
+	/**
+	 * What is kept for a key, counted. A kept failure is an answer only when the caller asks for failures.
+	 */
+	private synchronized Kept<V> lookup(K key, boolean withFailures) {
 		Objects.requireNonNull(key, "key");
 		Kept<V> kept = entries.get(key);
 		if (kept == null) {
@@ -218,14 +246,19 @@ public class ExpiringCache<K, V> {
 			misses++;
 			return null;
 		}
+		if (kept.failure != null && !withFailures) {
+			misses++;
+			return null;
+		}
 		hits++;
 		return kept;
 	}
 
 	/**
-	 * The answer for a key, from the cache when it has one, else from the loader. The loader runs outside the lock. What it
-	 * returns is kept for {@code foundNanos}, or for {@code noneNanos} when it is null, unless the cache was cleared while the
-	 * loader ran. When the loader throws, nothing is kept and the exception reaches the caller.
+	 * The answer for a key, from the cache when it has one, else from the loader. The loader runs outside the lock, and when
+	 * several threads ask for the same key together only one of them runs it (see the class description). What it returns is
+	 * kept for {@code foundNanos}, or for {@code noneNanos} when it is null, unless the cache was cleared while the loader ran.
+	 * When the loader throws, nothing is kept and the exception reaches the caller, and the threads that waited for it.
 	 *
 	 * @param key what is asked for
 	 * @param foundNanos how long an answer is kept
@@ -235,7 +268,7 @@ public class ExpiringCache<K, V> {
 	 * @throws X what the loader throws
 	 */
 	public <X extends Exception> V get(K key, long foundNanos, long noneNanos, Loader<? super K, V, X> loader) throws X {
-		return get(key, foundNanos, noneNanos, loader, v -> v == null);
+		return get(key, foundNanos, noneNanos, 0, loader, v -> v == null);
 	}
 
 	/**
@@ -245,14 +278,132 @@ public class ExpiringCache<K, V> {
 	 */
 	public <X extends Exception> V get(K key, long foundNanos, long noneNanos, Loader<? super K, V, X> loader, Predicate<? super V> none)
 			throws X {
-		Kept<V> kept = get(key);
-		if (kept != null) {
-			return kept.value();
+		return get(key, foundNanos, noneNanos, 0, loader, none);
+	}
+
+	/**
+	 * As {@link #get(Object, long, long, Loader)}, and when the loader throws an {@link Exception} the exception is kept for
+	 * {@code failureNanos}: until then every caller for the key gets that same exception object at once, and the source is not
+	 * asked. For a source that is down, so that callers do not each wait out its timeout. An {@link Error}, an
+	 * {@link InterruptedException}, or a failure while the cache was cleared is not kept.
+	 *
+	 * @param failureNanos how long a failure is kept; 0 or less keeps none
+	 */
+	public <X extends Exception> V get(K key, long foundNanos, long noneNanos, long failureNanos, Loader<? super K, V, X> loader) throws X {
+		return get(key, foundNanos, noneNanos, failureNanos, loader, v -> v == null);
+	}
+
+	/**
+	 * As {@link #get(Object, long, long, long, Loader)}, with the predicate of
+	 * {@link #get(Object, long, long, Loader, Predicate)}.
+	 */
+	public <X extends Exception> V get(K key, long foundNanos, long noneNanos, long failureNanos, Loader<? super K, V, X> loader,
+			Predicate<? super V> none) throws X {
+		while (true) {
+			Flight<V> flight;
+			boolean leader = false;
+			long readIn = 0;
+			synchronized (this) {
+				Kept<V> kept = lookup(key, true);
+				if (kept != null) {
+					if (kept.failure != null) {
+						throw ExpiringCache.<X>sneaky(kept.failure);
+					}
+					return kept.value;
+				}
+				flight = loading.get(key);
+				if (flight == null) {
+					flight = new Flight<>();
+					loading.put(key, flight);
+					leader = true;
+					readIn = generation;
+				}
+			}
+			if (leader) {
+				return lead(key, flight, readIn, foundNanos, noneNanos, failureNanos, loader, none);
+			}
+			if (!await(flight)) {
+				// interrupted while waiting: stop waiting and ask the source ourselves
+				long alone = generation();
+				V answer = loader.load(key);
+				put(key, answer, none.test(answer) ? noneNanos : foundNanos, alone);
+				return answer;
+			}
+			if (flight.retry) {
+				continue; // the thread that was loading was interrupted: one of us loads it now
+			}
+			if (flight.failure != null) {
+				throw ExpiringCache.<X>sneaky(flight.failure);
+			}
+			return flight.value;
 		}
-		long readIn = generation();
-		V answer = loader.load(key);
-		put(key, answer, none.test(answer) ? noneNanos : foundNanos, readIn);
+	}
+
+	/** Runs the load for a key on behalf of every thread that is waiting for it */
+	private <X extends Exception> V lead(K key, Flight<V> flight, long readIn, long foundNanos, long noneNanos, long failureNanos,
+			Loader<? super K, V, X> loader, Predicate<? super V> none) throws X {
+		V answer = null;
+		Throwable failure = null;
+		boolean retry = false;
+		try {
+			answer = loader.load(key);
+			put(key, answer, none.test(answer) ? noneNanos : foundNanos, readIn);
+		} catch (Throwable t) {
+			failure = t;
+			retry = t instanceof InterruptedException;
+			if (t instanceof Exception && !retry) {
+				putFailure(key, (Exception) t, failureNanos, readIn);
+			}
+		} finally {
+			// the answer or failure is kept before the load is taken off the list, so a thread that arrives now finds it
+			synchronized (this) {
+				loading.remove(key, flight);
+			}
+			synchronized (flight) {
+				flight.value = answer;
+				flight.failure = failure;
+				flight.retry = retry;
+				flight.done = true;
+				flight.notifyAll();
+			}
+		}
+		if (failure != null) {
+			throw ExpiringCache.<X>sneaky(failure);
+		}
 		return answer;
+	}
+
+	/**
+	 * Waits for a load to finish.
+	 *
+	 * @return false when this thread was interrupted first (its interrupt is left set)
+	 */
+	private static boolean await(Flight<?> flight) {
+		synchronized (flight) {
+			while (!flight.done) {
+				try {
+					flight.wait();
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/** Throws what a loader threw, as the type its caller declared (the loader could throw nothing else) */
+	@SuppressWarnings("unchecked")
+	private static <X extends Throwable> X sneaky(Throwable t) throws X {
+		throw (X) t;
+	}
+
+	private synchronized void putFailure(K key, Exception failure, long failureNanos, long readInGeneration) {
+		if (failureNanos <= 0 || readInGeneration != generation) {
+			return;
+		}
+		long ttl = Math.min(failureNanos, FOREVER_NANOS);
+		entries.put(key, new Kept<V>(null, nanoClock.getAsLong() + ttl, failure));
 	}
 
 	/** @return the generation to give to {@link #put} for an answer read now */
@@ -275,7 +426,7 @@ public class ExpiringCache<K, V> {
 			return;
 		}
 		long ttl = Math.min(timeToLiveNanos, FOREVER_NANOS);
-		entries.put(key, new Kept<V>(value, nanoClock.getAsLong() + ttl));
+		entries.put(key, new Kept<V>(value, nanoClock.getAsLong() + ttl, null));
 	}
 
 	/**
