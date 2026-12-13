@@ -15,8 +15,8 @@
   to look names up another way.
 - **A name with several addresses is tried address by address.** Until now only the first address was tried, so a host whose
   first address (an IPv6 one, say) was down failed even when its others worked. The addresses are tried in the order the look up
-  gives them, each attempt gets an equal share of the time that is left, and when all fail the last failure is thrown with the
-  earlier ones attached as suppressed exceptions. The socket still carries the host name it was asked for, so the TLS host name
+  gives them, each attempt gets an equal share of the time that is left, and when all fail the first failure (the preferred
+  address's, which is what a caller got before) is thrown with the later ones attached as suppressed exceptions. The socket still carries the host name it was asked for, so the TLS host name
   check and SNI are as before. A custom socket factory that can only connect with `createSocket(host, port)` is unchanged and still
   has no limit.
 

@@ -235,14 +235,78 @@ public class TestConnectLookup {
 	}
 
 	@Test
-	void whenEveryAddressFailsTheLastFailureIsThrownWithTheEarlierOnes() throws Exception {
+	void whenEveryAddressFailsTheFirstFailureIsThrownWithTheLaterOnes() throws Exception {
 		int closedPort;
 		try (ServerSocket ss = new ServerSocket(0, 5, LOOPBACK4)) {
 			closedPort = ss.getLocalPort();
 		}
 		Client c = client(host -> new InetAddress[] { LOOPBACK6, LOOPBACK4 }, 5000);
 		IOException e = assertThrows(IOException.class, () -> c.getSocket("none.example.test", closedPort));
-		assertEquals(1, e.getSuppressed().length, "the first address's failure is attached");
+		assertEquals(1, e.getSuppressed().length, "the second address's failure is attached");
+	}
+
+	/** A server that never accepts: once its backlog is full a connect to it stalls (on the systems that do that) */
+	private static class Stalled implements AutoCloseable {
+		final ServerSocket server;
+		final java.util.List<Socket> filling = new java.util.ArrayList<>();
+		final boolean stalled;
+
+		Stalled() throws IOException {
+			server = new ServerSocket(0, 1, LOOPBACK4);
+			java.net.InetSocketAddress addr = new java.net.InetSocketAddress(LOOPBACK4, server.getLocalPort());
+			boolean stall = false;
+			for (int i = 0; i < 50 && !stall; i++) {
+				Socket s = new Socket();
+				filling.add(s);
+				try {
+					s.connect(addr, 300);
+				} catch (SocketTimeoutException e) {
+					stall = true;
+				} catch (IOException e) {
+					break;
+				}
+			}
+			stalled = stall;
+		}
+
+		int port() {
+			return server.getLocalPort();
+		}
+
+		@Override
+		public void close() throws IOException {
+			for (Socket s : filling) {
+				try {
+					s.close();
+				} catch (IOException e) {
+				}
+			}
+			server.close();
+		}
+	}
+
+	@Test
+	void aStalledFirstAddressIsStillATimeoutWhenALaterOneIsRefused() throws Exception {
+		// what localhost gives on a system with IPv4 and IPv6: the IPv4 address stalls, nothing listens on ::1
+		try (Stalled st = new Stalled()) {
+			org.junit.jupiter.api.Assumptions.assumeTrue(st.stalled, "This system doesn't stall connections to a full backlog");
+			Client c = client(host -> new InetAddress[] { LOOPBACK4, LOOPBACK6 }, 600);
+			IOException e = assertThrows(IOException.class, () -> c.getSocket("localhost.example.test", st.port()));
+			assertTrue(e instanceof SocketTimeoutException, "the preferred address's failure leads: " + e);
+			assertEquals(1, e.getSuppressed().length, "the refusal of the second address is attached");
+		}
+	}
+
+	@Test
+	void aRefusedFirstAddressLeadsWhenALaterOneStalls() throws Exception {
+		try (Stalled st = new Stalled()) {
+			org.junit.jupiter.api.Assumptions.assumeTrue(st.stalled, "This system doesn't stall connections to a full backlog");
+			Client c = client(host -> new InetAddress[] { LOOPBACK6, LOOPBACK4 }, 600);
+			IOException e = assertThrows(IOException.class, () -> c.getSocket("localhost.example.test", st.port()));
+			assertTrue(!(e instanceof SocketTimeoutException), "the first address's failure leads: " + e);
+			assertEquals(1, e.getSuppressed().length);
+			assertTrue(e.getSuppressed()[0] instanceof SocketTimeoutException, "the stall is attached: " + e.getSuppressed()[0]);
+		}
 	}
 
 	@Test

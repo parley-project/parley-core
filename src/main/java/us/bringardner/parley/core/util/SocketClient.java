@@ -239,7 +239,7 @@ public class SocketClient extends SecureBaseObject {
 	 * attempt together, not each one. When it runs out the call fails with a SocketTimeoutException. A host that is given as an IP
 	 * address needs no look up. A name that has several addresses is tried address by address, in the order the look up gives them,
 	 * and each attempt gets an equal share of the time that is left, so an address that never answers cannot use all of it. When
-	 * every address fails, the last failure is thrown with the earlier ones attached as suppressed exceptions. The look up cannot be
+	 * every address fails, the first failure (the preferred address's) is thrown with the later ones attached as suppressed exceptions. The look up cannot be
 	 * cancelled, so when it times out it carries on in the background until the name servers answer or give up; at most
 	 * {@value #MAX_LOOKUP_THREADS} can do that at once, and past that a call fails at once. A connect timeout of 0 means no limit:
 	 * the look up runs on the calling thread and each address is tried with no time limit.
@@ -424,7 +424,9 @@ public class SocketClient extends SecureBaseObject {
 	 * @param deadline when to give up (System.nanoTime), 0 for no limit
 	 */
 	private Socket connectToAny(String host, int port, InetAddress[] addresses, int connectTimeout, long deadline, Socket first, SocketSource source) throws IOException {
-		IOException last = null;
+		//  The first failure is the one that is thrown (it is the address the look up prefers, and what a caller got before the other
+		//  addresses were tried), with the later ones attached to it
+		IOException failure = null;
 		Socket s = first;
 		for(int i = 0; i < addresses.length; i++) {
 			int timeout = 0;
@@ -434,10 +436,11 @@ public class SocketClient extends SecureBaseObject {
 					closeQuietly(s);
 					SocketTimeoutException ex = new SocketTimeoutException("Connecting to " + host + ":" + port + " took longer than the connect timeout of "
 							+ connectTimeout + " ms (it covers the host name look up and every address)");
-					if( last != null ) {
-						ex.addSuppressed(last);
+					if( failure == null ) {
+						throw ex;
 					}
-					throw ex;
+					failure.addSuppressed(ex);
+					throw failure;
 				}
 				timeout = share(left, addresses.length - i);
 			}
@@ -450,16 +453,17 @@ public class SocketClient extends SecureBaseObject {
 			} catch (IOException e) {
 				closeQuietly(s);
 				s = null;
-				if( last != null ) {
-					e.addSuppressed(last);
+				if( failure == null ) {
+					failure = e;
+				} else {
+					failure.addSuppressed(e);
 				}
-				last = e;
 			} catch (RuntimeException e) {
 				closeQuietly(s);
 				throw e;
 			}
 		}
-		throw last;
+		throw failure;
 	}
 
 	private static void closeQuietly(Socket s) {
