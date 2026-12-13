@@ -50,6 +50,8 @@ public class SocketClient extends SecureBaseObject {
 	public static final String PROPERTY_SOCKET_TIMEOUT = SocketOptions.PROPERTY_SOCKET_TIMEOUT;
 
 	public static final int DEFAULT_SOCKET_TIMEOUT = SocketOptions.DEFAULT_SOCKET_TIMEOUT;
+	public static final String PROPERTY_WRITE_TIMEOUT = SocketOptions.PROPERTY_WRITE_TIMEOUT;
+	public static final int DEFAULT_WRITE_TIMEOUT = SocketOptions.DEFAULT_WRITE_TIMEOUT;
 
 	public static final String PROPERTY_SO_LINGER = SocketOptions.PROPERTY_SO_LINGER;
 
@@ -337,6 +339,23 @@ public class SocketClient extends SecureBaseObject {
 
 	public void setSocketTimeout(int value) {
 		options.setSocketTimeout(value);
+	}
+
+	/** @return the write timeout (ms), 0 for none, see {@link SocketOptions#getWriteTimeout()} */
+	public int getWriteTimeout() {
+		return options.getWriteTimeout();
+	}
+
+	public void setWriteTimeout(int value) {
+		options.setWriteTimeout(value);
+	}
+
+	/**
+	 * @return out wrapped to close the connection when a write makes no progress for {@link #getWriteTimeout()}, 
+	 * or out itself when the write timeout is 0, see {@link SocketOptions#guard(java.net.Socket, java.io.OutputStream)}
+	 */
+	public java.io.OutputStream guardWrites(java.net.Socket socket, java.io.OutputStream out) {
+		return options.guard(socket, out);
 	}
 
 	/**

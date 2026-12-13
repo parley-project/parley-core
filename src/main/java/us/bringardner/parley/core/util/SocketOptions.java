@@ -1,5 +1,6 @@
 package us.bringardner.parley.core.util;
 
+import java.io.OutputStream;
 import java.net.Socket;
 import java.util.concurrent.TimeUnit;
 import java.net.SocketException;
@@ -8,7 +9,7 @@ import us.bringardner.parley.core.BaseObject;
 
 /**
  * The socket settings a server applies to accepted sockets and a client to the sockets it opens:
- * read timeout, SO_LINGER, SO_KEEPALIVE and TCP_NODELAY. Each is read from the owner's properties
+ * read timeout, write timeout, SO_LINGER, SO_KEEPALIVE and TCP_NODELAY. Each is read from the owner's properties
  * the first time it is needed, unless it was set.
  *
  * <PRE>
@@ -35,6 +36,13 @@ public final class SocketOptions {
 	public static final String PROPERTY_SOCKET_TIMEOUT = "socketTimeout";
 	public static final int DEFAULT_SOCKET_TIMEOUT = 60000;
 
+	/**
+	 * How long a write may make no progress before the connection is closed (see {@link WriteTimeoutOutputStream}),
+	 * a duration whose bare number is milliseconds. 0 turns the protection off.
+	 */
+	public static final String PROPERTY_WRITE_TIMEOUT = "writeTimeout";
+	public static final int DEFAULT_WRITE_TIMEOUT = 60000;
+
 	public static final String PROPERTY_SO_LINGER = "soLinger";
 	/**
 	 * The setting is a duration whose bare number is SECONDS, the unit Socket.setSoLinger takes (10, 10s
@@ -56,6 +64,7 @@ public final class SocketOptions {
 
 	private volatile int lingerTime = -1;
 	private volatile int socketTimeout = -1;
+	private volatile int writeTimeout = -1;
 	//  null means the property has not been read yet
 	private volatile Boolean soLinger;
 	private volatile Boolean keepAlive;
@@ -161,7 +170,10 @@ public final class SocketOptions {
 		this.tcpNoDelay = tcpNoDelay;
 	}
 
-	/** The read timeout (ms) for sockets, controlling how long a read or write may block. */
+	/**
+	 * The read timeout (ms) for sockets: how long a read, or an accept, may wait for data. It does not 
+	 * limit a write: a Java socket has no write timeout, see {@link #getWriteTimeout()}. 0 is no limit.
+	 */
 	public int getSocketTimeout() {
 		if (socketTimeout < 0) {
 			synchronized (this) {
@@ -175,5 +187,37 @@ public final class SocketOptions {
 
 	public void setSocketTimeout(int value) {
 		socketTimeout = value;
+	}
+
+	/**
+	 * The write timeout (ms): how long a write to a connection may make no progress before the connection is 
+	 * closed. A Java socket has no write timeout (setSoTimeout covers reads only), so a peer that stops reading holds 
+	 * the writing thread until TCP gives up, which can be hours. Writes are limited only through 
+	 * {@link #guard(Socket, OutputStream)}. 0 is no limit.
+	 */
+	public int getWriteTimeout() {
+		if (writeTimeout < 0) {
+			synchronized (this) {
+				if (writeTimeout < 0) {
+					writeTimeout = Durations.toIntMillis(properties.getDuration(properties.propertyName(PROPERTY_WRITE_TIMEOUT), DEFAULT_WRITE_TIMEOUT));
+				}
+			}
+		}
+		return writeTimeout;
+	}
+
+	public void setWriteTimeout(int value) {
+		writeTimeout = value;
+	}
+
+	/**
+	 * @param socket the socket the stream writes to
+	 * @param out the socket's output stream
+	 * @return out wrapped so that a write that makes no progress for {@link #getWriteTimeout()} closes the socket and 
+	 * fails with a SocketTimeoutException, or out itself if the write timeout is 0.
+	 */
+	public OutputStream guard(Socket socket, OutputStream out) {
+		int timeout = getWriteTimeout();
+		return timeout > 0 ? new WriteTimeoutOutputStream(socket, out, timeout) : out;
 	}
 }

@@ -2,6 +2,8 @@
 package us.bringardner.parley.core.util;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.net.InetAddress;
 import java.util.concurrent.TimeUnit;
 import java.net.InetSocketAddress;
@@ -63,6 +65,8 @@ public abstract class AbstractCoreServer extends BaseThread  {
 	public static final String PROPERTY_SOCKET_TIMEOUT = SocketOptions.PROPERTY_SOCKET_TIMEOUT;
 
 	public static final int DEFAULT_SOCKET_TIMEOUT = SocketOptions.DEFAULT_SOCKET_TIMEOUT;
+	public static final String PROPERTY_WRITE_TIMEOUT = SocketOptions.PROPERTY_WRITE_TIMEOUT;
+	public static final int DEFAULT_WRITE_TIMEOUT = SocketOptions.DEFAULT_WRITE_TIMEOUT;
 
 	/** Milliseconds before answering a failed login, which slows down password guessing */
 	public static final String PROPERTY_LOGIN_FAILURE_DELAY = "loginFailureDelay";
@@ -677,6 +681,14 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.min(0)
 				.setter(value -> setSocketTimeout(Durations.toIntMillis(Durations.parse(value))))
 				.getter(() -> Durations.format(getSocketTimeout()))
+				.build());
+		ret.add(SettingDescriptor.builder(PROPERTY_WRITE_TIMEOUT, SettingType.TIME_SPAN)
+				.label("Write timeout")
+				.description("The most time a write to a connection may make no progress (the client is not reading) before the connection is closed. 0 means no limit.")
+				.defaultValue(Durations.format(DEFAULT_WRITE_TIMEOUT))
+				.min(0)
+				.setter(value -> setWriteTimeout(Durations.toIntMillis(Durations.parse(value))))
+				.getter(() -> Durations.format(getWriteTimeout()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_LOGIN_FAILURE_DELAY, SettingType.TIME_SPAN)
 				.label("Login failure delay")
@@ -1347,6 +1359,23 @@ public abstract class AbstractCoreServer extends BaseThread  {
 
 	public void setSocketTimeout(int value) {
 		options.setSocketTimeout(value);
+	}
+
+	/** @return the write timeout (ms), 0 for none, see {@link SocketOptions#getWriteTimeout()} */
+	public int getWriteTimeout() {
+		return options.getWriteTimeout();
+	}
+
+	public void setWriteTimeout(int value) {
+		options.setWriteTimeout(value);
+	}
+
+	/**
+	 * @return out wrapped to close the connection when a write makes no progress for {@link #getWriteTimeout()}, 
+	 * or out itself when the write timeout is 0, see {@link SocketOptions#guard(Socket, OutputStream)}
+	 */
+	public OutputStream guardWrites(Socket socket, OutputStream out) {
+		return options.guard(socket, out);
 	}
 
 	/**
