@@ -35,5 +35,6 @@ parley.*.plugins.path
 <server>.isSoLinger
 <server>.soLinger
 <server>.socketTimeout
+<server>.writeTimeout
 <server>.tcpNoDelay
 <server>.reuseAddress
