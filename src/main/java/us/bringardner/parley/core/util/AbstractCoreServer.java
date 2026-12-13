@@ -317,6 +317,16 @@ public abstract class AbstractCoreServer extends BaseThread  {
 	}
 
 	/**
+	 * However the server's thread ends (stop(), a return, or an Error out of the run method), the
+	 * listening socket is closed. Left open, nothing would accept on it: clients would connect and then hang.
+	 * It does nothing if the socket is already closed.
+	 */
+	@Override
+	protected void afterRun() {
+		closeServerSocket();
+	}
+
+	/**
 	 * Stop the server. As well as setting {@link #stopping}, this closes the listening
 	 * socket so a blocked accept() returns at once (with a SocketException) instead of
 	 * waiting for the accept timeout. The run method should check {@link #stopping} when

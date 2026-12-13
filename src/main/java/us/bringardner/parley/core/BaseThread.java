@@ -300,18 +300,48 @@ public abstract class BaseThread extends SecureBaseObject implements Runnable {
 	}
 
 	/**
-	 * Runs {@link #run()} and then clears {@link #running}, even when run() throws. Before, a run
-	 * method that threw left running true, and start() refused to start the thread again.
+	 * Runs {@link #run()}, then {@link #afterRun()}, and then clears {@link #running}, even when run()
+	 * throws. Before, a run method that threw left running true, and start() refused to start the thread again.
 	 */
 	private void runThread() {
 		//  Everything logged on this thread starts with the ID, whichever object logs it. Without an
 		//  ID of its own the thread's is left as it is (a null scope, which try-with-resources accepts).
 		String id = getLogContext();
 		try (LogContext.Scope scope = id == null ? null : LogContext.enter(id)) {
-			run();
+			Throwable failure = null;
+			try {
+				run();
+			} catch (Throwable t) {
+				failure = t;
+				throw t;
+			} finally {
+				try {
+					afterRun();
+				} catch (Throwable t) {
+					if( failure == null ) {
+						throw t;
+					}
+					//  what run() threw is the reason the thread ended: keep it
+					failure.addSuppressed(t);
+				}
+			}
 		} finally {
 			running = false;
 		}
+	}
+
+	/**
+	 * Called on the thread that ran {@link #run()}, after run() has returned or thrown (an Error too)
+	 * and before {@link #running} is cleared, so the thread is still alive and {@link #start()} can't have
+	 * started another. A subclass that owns something its run method is meant to release (a listening
+	 * socket, say) releases it here, so it is released however run() ended. The default does nothing.
+	 * <p>
+	 * Not called when {@link #run()} is called other than by the thread {@link #start()} makes (by an executor, say).
+	 * An exception thrown here ends the thread, unless run() threw as well: then it is added to that one as suppressed.
+	 *
+	 * @since 2.0.1
+	 */
+	protected void afterRun() {
 	}
 
 	/**
