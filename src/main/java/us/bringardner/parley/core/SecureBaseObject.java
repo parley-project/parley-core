@@ -180,16 +180,100 @@ public class SecureBaseObject extends BaseObject {
 	public boolean isTlsAvailable() {
 		Boolean ret = tlsAvailable;
 		if (ret == null) {
-			try {
-				KeyManager[] km = getKeyManagers();
-				ret = km != null && km.length > 0 && getSSLContext() != null;
-			} catch (Exception e) {
-				logDebug("TLS is not available: " + e);
-				ret = false;
+			String problem = getTlsProblem();
+			ret = problem == null;
+			if( !ret ) {
+				if( isKeyStoreConfigured() ) {
+					//  Something was set up and doesn't work: that is for the administrator to see
+					logWarn("TLS is not available: " + problem);
+				} else {
+					logDebug("TLS is not available: " + problem);
+				}
 			}
 			tlsAvailable = ret;
 		}
 		return ret;
+	}
+
+	/**
+	 * True if the key store name or password is set, that is, someone set up TLS keys (they may not work,
+	 * see {@link #getTlsProblem()}). False when neither is set: this object just has no TLS keys.
+	 */
+	public boolean isKeyStoreConfigured() {
+		return getKeyStoreFileName() != null || getKeyStorePassword() != null;
+	}
+
+	/**
+	 * Why TLS can't be offered, or null if it can: the key store is read and the SSL context is made, as
+	 * {@link #isTlsAvailable()} needs them. The answer is worked out each time and not cached, and it
+	 * does not change what {@link #isTlsAvailable()} has cached. It names the settings to look at and
+	 * the cause (a file that isn't there, a wrong password ...), and never shows the password.
+	 * <p>
+	 * A server that has TLS settings calls it when it starts, so a key store that can't be used is found
+	 * then and not on the first connection.
+	 *
+	 * @return the problem in a sentence, null if TLS is available
+	 * @since 2.0.1
+	 */
+	public String getTlsProblem() {
+		String nameSetting = propertyName(PROPERTY_KEY_STORE_NAME);
+		String passwordSetting = propertyName(PROPERTY_PASS_PHRASE);
+		try {
+			if( getKeyStorePassword() == null ) {
+				return getKeyStoreFileName() == null
+						? "no key store is set (" + nameSetting + " and " + passwordSetting + ")"
+						: "the key store password is not set (" + passwordSetting + ")";
+			}
+			KeyManager[] km = getKeyManagers();
+			if( km == null || km.length == 0 ) {
+				return "the key store has no keys (" + nameSetting + ")";
+			}
+			if( getSSLContext() == null ) {
+				return "no SSL context could be made";
+			}
+			return null;
+		} catch (Exception e) {
+			String why = describe(e);
+			//  The JDK words a wrong password in different ways ("password was incorrect", "integrity check failed")
+			String hint = isWrongPassword(e) ? " (is " + passwordSetting + " right?)" : "";
+			return "the key store (" + nameSetting + "=" + getKeyStoreFileName() + ") can't be used: " + why + hint;
+		}
+	}
+
+	private static boolean isWrongPassword(Throwable e) {
+		for(Throwable t = e; t != null; t = t.getCause()) {
+			String m = String.valueOf(t.getMessage()).toLowerCase();
+			if( t instanceof java.security.UnrecoverableKeyException || m.contains("password") || m.contains("integrity") || m.contains("tampered") ) {
+				return true;
+			}
+			if( t.getCause() == t ) {
+				break;
+			}
+		}
+		return false;
+	}
+
+	/** The messages of an exception and its causes, each once, the most specific last */
+	private static String describe(Throwable e) {
+		StringBuilder ret = new StringBuilder();
+		String last = null;
+		for(Throwable t = e; t != null; t = t.getCause()) {
+			String m = t.getMessage();
+			if( m == null || m.isEmpty() ) {
+				m = t.getClass().getSimpleName();
+			}
+			if( !m.equals(last) && !(last != null && last.contains(m)) ) {
+				if( ret.length() > 0 ) {
+					ret.append(": ");
+				}
+				ret.append(m);
+				last = m;
+			}
+			if( t.getCause() == t ) {
+				break;
+			}
+		}
+		return ret.toString();
 	}
 
 	/**

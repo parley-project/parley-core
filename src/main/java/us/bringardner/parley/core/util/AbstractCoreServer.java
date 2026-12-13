@@ -583,12 +583,22 @@ public abstract class AbstractCoreServer extends BaseThread  {
 	/**
 	 * Add what is wrong with the settings as the server has them (after its file is read) to
 	 * problems, one message each, naming the setting. A server that has any problem doesn't start.
-	 * The default checks the port.
+	 * The default checks the port, and the key store when TLS is set up: when the server is secure,
+	 * {@code requireTls} is on, or a key store name or password is set, the key store has to be usable
+	 * (see {@link #getTlsProblem()}). A server with none of those settings just doesn't offer TLS.
+	 * A server that overrides this calls super first, so it keeps these checks.
 	 */
 	protected void checkSettings(java.util.List<String> problems) {
 		int p = getPort();
 		if( p < 0 || p > 65535 ) {
 			problems.add(propertyName(PROPERTY_PORT)+" is "+p+": a port is 0 to 65535");
+		}
+		if( isSecure() || isRequireTls() || isKeyStoreConfigured() ) {
+			String tls = getTlsProblem();
+			if( tls != null ) {
+				String why = isSecure() ? "the server is secure" : isRequireTls() ? propertyName(PROPERTY_REQUIRE_TLS)+" is on" : "TLS is set up";
+				problems.add("TLS can't be used ("+why+"): "+tls);
+			}
 		}
 	}
 
