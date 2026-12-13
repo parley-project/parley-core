@@ -76,7 +76,11 @@ public abstract class AbstractCoreServer extends BaseThread  {
 	public static final int DEFAULT_MAX_LOGIN_ATTEMPTS = 3;
 	/** Milliseconds a connection may take to log in before it is closed, 0 for no limit */
 	public static final String PROPERTY_LOGIN_TIME_LIMIT = "loginTimeLimit";
-	public static final int DEFAULT_LOGIN_TIME_LIMIT = 0;
+	/**
+	 * 2 minutes, the time OpenSSH gives a login. The read timeout restarts with every byte, so only this limit stops a client that
+	 * sends a byte now and then from holding a connection without logging in. 0 turns it off.
+	 */
+	public static final int DEFAULT_LOGIN_TIME_LIMIT = 120000;
 
 	public static final String PROPERTY_BACKLOG = "backlog";
 
@@ -1283,7 +1287,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 	}
 
 	/**
-	 * @return {@value #DEFAULT_LOGIN_TIME_LIMIT} (no limit)
+	 * @return {@value #DEFAULT_LOGIN_TIME_LIMIT} ms (0 would be no limit)
 	 */
 	protected int getDefaultLoginTimeLimit() {
 		return DEFAULT_LOGIN_TIME_LIMIT;

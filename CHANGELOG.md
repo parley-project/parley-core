@@ -2,6 +2,14 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Changed (2026-12-13: loginTimeLimit defaults to 2 minutes)
+
+- **`loginTimeLimit`** now defaults to 2 minutes (`DEFAULT_LOGIN_TIME_LIMIT` is 120000 ms, it was 0, no limit). The read timeout
+  restarts with every byte a client sends, so before this a client that sent a byte now and then could hold a connection for ever
+  without logging in. A server whose protocol needs another time still overrides `getDefaultLoginTimeLimit()` (SSH did already), and
+  `loginTimeLimit=0` keeps the old behavior of no limit. It applies only where a login is required and the server applies it
+  (parley-net's servers); a server with no login is not affected.
+
 ### Added (2026-12-12: ExpiringCache, a shared bounded cache with a lifetime for each answer)
 
 - **`us.bringardner.parley.core.cache.ExpiringCache<K, V>`** keeps answers for a time of their own, holds at most `maxEntries`

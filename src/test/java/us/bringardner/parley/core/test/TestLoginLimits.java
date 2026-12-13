@@ -38,7 +38,7 @@ public class TestLoginLimits {
 
 		@Override
 		protected int getDefaultLoginTimeLimit() {
-			return 120000;
+			return 45000;
 		}
 	}
 
@@ -47,9 +47,30 @@ public class TestLoginLimits {
 		Server s = new Server();
 		assertEquals(AbstractCoreServer.DEFAULT_LOGIN_FAILURE_DELAY, s.getLoginFailureDelay());
 		assertEquals(AbstractCoreServer.DEFAULT_MAX_LOGIN_ATTEMPTS, s.getMaxLoginAttempts());
-		assertEquals(0, s.getLoginTimeLimit(), "no limit");
+		assertEquals(120000, s.getLoginTimeLimit(), "2 minutes");
+		assertEquals(AbstractCoreServer.DEFAULT_LOGIN_TIME_LIMIT, s.getLoginTimeLimit());
 		assertFalse(s.isTooManyLoginFailures(2));
 		assertTrue(s.isTooManyLoginFailures(3));
+	}
+
+	@Test
+	public void zeroIsNoLimitAndTheDescriptorSaysTwoMinutes() {
+		Server s = new Server();
+		s.setLoginTimeLimit(0);
+		assertEquals(0, s.getLoginTimeLimit());
+		assertEquals("2m", s.getSettingDescriptors().stream().filter(d -> d.getKey().equals(AbstractCoreServer.PROPERTY_LOGIN_TIME_LIMIT))
+				.findFirst().get().getDefaultValue());
+	}
+
+	@Test
+	public void aPropertyOfZeroTurnsTheLimitOff() {
+		String prefix = Server.class.getName()+".";
+		System.setProperty(prefix+AbstractCoreServer.PROPERTY_LOGIN_TIME_LIMIT, "0");
+		try {
+			assertEquals(0, new Server().getLoginTimeLimit());
+		} finally {
+			System.clearProperty(prefix+AbstractCoreServer.PROPERTY_LOGIN_TIME_LIMIT);
+		}
 	}
 
 	@Test
@@ -57,7 +78,7 @@ public class TestLoginLimits {
 		LenientServer s = new LenientServer();
 		assertEquals(250, s.getLoginFailureDelay());
 		assertEquals(6, s.getMaxLoginAttempts());
-		assertEquals(120000, s.getLoginTimeLimit());
+		assertEquals(45000, s.getLoginTimeLimit(), "its own default, not the core's");
 		assertFalse(s.isTooManyLoginFailures(5));
 	}
 

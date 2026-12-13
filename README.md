@@ -356,7 +356,7 @@ durations: a whole number with `ms`, `s`, `m`, `h` or `d` (`30s`), or a number o
 | `allowedClients` | everyone | Client addresses and networks allowed to connect, e.g. `127.0.0.1 10.0.0.0/8 ::1` (`isClientAllowed(address)`) |
 | `loginFailureDelay` | `1s` | How long a server should wait after a failed login (see below) |
 | `maxLoginAttempts` | `3` | Failed logins before the connection should be closed (see below) |
-| `loginTimeLimit` | `0` (no limit) | How long a connection may take to log in (see below) |
+| `loginTimeLimit` | `2m` (`0` is no limit) | How long a connection may take to log in, from when it connects (see below). The read timeout restarts with every byte; this does not |
 | `secure` | `false` | Use SSL (see [SSL](#ssl)) |
 
 ```java
