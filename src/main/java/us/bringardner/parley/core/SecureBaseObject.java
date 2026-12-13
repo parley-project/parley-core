@@ -128,6 +128,10 @@ public class SecureBaseObject extends BaseObject {
 	private volatile SecureRandom secureRandom;
 	private volatile KeyManagerFactory keyManagerFactory;
 	private volatile SSLContext sslContext;
+	//  true when setSSLContext gave the SSLContext, so it doesn't come from the key store
+	private volatile boolean sslContextSupplied;
+	//  the wrapper this object made around the key store's keys: key managers that are not it came from the application
+	private volatile ReloadableKeyManager ownKeyManager;
 
 	/**
 	 * @return true if Object represent a secure connection.  Otherwise, false.
@@ -158,6 +162,7 @@ public class SecureBaseObject extends BaseObject {
 	 */
 	protected synchronized void resetSecurityContext() {
 		sslContext = null;
+		sslContextSupplied = false;
 		//  Whether TLS can be offered depends on the key store, so it is worked out again
 		tlsAvailable = null;
 	}
@@ -370,6 +375,7 @@ public class SecureBaseObject extends BaseObject {
 	public synchronized void setSSLContext(SSLContext context) {
 		resetSecurityContext();
 		this.sslContext = context;
+		sslContextSupplied = context != null;
 	}
 
 
@@ -425,9 +431,11 @@ public class SecureBaseObject extends BaseObject {
 						passphrase = tmp.toCharArray();	
 						try {
 							KeyStore ks = getKeyStore(passphrase); 
-							KeyManagerFactory kmf = getKeyManagerFactory() ;		
-							kmf.init(ks, passphrase);
-							keyManagers = ret = kmf.getKeyManagers();
+							ret = buildKeyManagers(ks, passphrase);
+							if( ret.length == 1 ) {
+								ownKeyManager = (ReloadableKeyManager)ret[0];
+							}
+							keyManagers = ret;
 						} finally {
 							//  The KeyStore and KeyManagerFactory keep what they need (the factory copies the
 							//  password), so don't leave another copy of the password in memory.
@@ -443,6 +451,92 @@ public class SecureBaseObject extends BaseObject {
 		//  Return the value read or built here, not the field: a setter (or resetSecurityContext) that
 		//  ran after the lock was released could have set the field to null again.
 		return ret;
+	}
+
+	/**
+	 * Key managers for the key store, behind a {@link ReloadableKeyManager} so {@link #reloadKeyStore()} can
+	 * change the keys without a new SSLContext.
+	 */
+	private KeyManager[] buildKeyManagers(KeyStore ks, char[] passphrase) throws KeyStoreException, NoSuchAlgorithmException, UnrecoverableKeyException {
+		KeyManagerFactory kmf = getKeyManagerFactory() ;		
+		kmf.init(ks, passphrase);
+		KeyManager[] found = kmf.getKeyManagers();
+		//  No keys is reported as no key managers (see getTlsProblem), not hidden behind the wrapper
+		if( found == null || found.length == 0 ) {
+			return new KeyManager[0];
+		}
+		return new KeyManager[] { new ReloadableKeyManager(found) };
+	}
+
+	/**
+	 * Read the key store again and use its keys from the next handshake on. A server that is listening
+	 * with TLS (secure) offers the new certificate to each new connection without being restarted, and
+	 * a connection already open keeps what it negotiated.
+	 * <p>
+	 * If the key store can't be read (the file is gone or half written, the password is wrong, it has no keys) 
+	 * nothing changes: the keys already in use stay in use, the cause is logged at WARN and an IOException 
+	 * with the cause is thrown, so whoever asked knows. 
+	 * <p>
+	 * Nothing calls this by itself: the caller knows when a certificate was renewed.
+	 * 
+	 * @throws IOException if the key store couldn't be used (the cause has the details)
+	 * @throws IllegalStateException if there is nothing to reload: the key store name or password is not set, or 
+	 * the key managers or the SSLContext were given with setKeyManagers or setSSLContext, so they don't come from 
+	 * the key store 
+	 * @since 2.0.1
+	 */
+	public void reloadKeyStore() throws IOException {
+		synchronized(this) {
+			KeyManager[] current = keyManagers;
+			boolean built = current != null && current.length > 0;
+			if( sslContextSupplied || (built && !(current.length == 1 && current[0] == ownKeyManager)) ) {
+				throw new IllegalStateException("There is nothing to reload: the SSLContext or key managers were set by the application, they don't come from the key store.");
+			}
+			String password = getKeyStorePassword();
+			if( getKeyStoreFileName() == null || password == null ) {
+				throw new IllegalStateException("There is nothing to reload: no key store is set (" 
+						+ propertyName(PROPERTY_KEY_STORE_NAME) + " and " + propertyName(PROPERTY_PASS_PHRASE) + ").");
+			}
+
+			char[] passphrase = password.toCharArray();
+			try {
+				if( !built ) {
+					//  Nothing with keys in use yet: build it from the file as it is now. A failure leaves 
+					//  things as they were, with nothing built.
+					keyStore = null;
+					keyManagers = null;
+					KeyManager[] km = getKeyManagers();
+					if( km == null || km.length == 0 ) {
+						throw new IOException("The key store has no keys.");
+					}
+					//  An SSLContext made without keys must be made again
+					resetSecurityContext();
+				} else {
+					KeyStore ks = loadKeyStore(passphrase);
+					KeyManager[] km = buildKeyManagers(ks, passphrase);
+					ReloadableKeyManager old = (ReloadableKeyManager)current[0];
+					ReloadableKeyManager fresh = km.length == 0 ? null : (ReloadableKeyManager)km[0];
+					if( (fresh == null || !fresh.hasKeys()) && old.hasKeys() ) {
+						//  Most likely the wrong file, or one that is half done: keep what works
+						throw new IOException("The key store has no keys.");
+					}
+					if( fresh != null ) {
+						old.replace(fresh);
+					}
+					keyStore = ks;
+				}
+				//  Whether TLS can be offered was worked out from the old file
+				tlsAvailable = null;
+			} catch (GeneralSecurityException | IOException | RuntimeException e) {
+				String why = describe(e);
+				String hint = isWrongPassword(e) ? " (is " + propertyName(PROPERTY_PASS_PHRASE) + " right?)" : "";
+				String msg = "The key store (" + propertyName(PROPERTY_KEY_STORE_NAME) + "=" + getKeyStoreFileName() + ") was not reloaded, the keys in use stay: " + why + hint;
+				logWarn(msg);
+				throw new IOException(msg, e);
+			} finally {
+				java.util.Arrays.fill(passphrase, '\0');
+			}
+		}
 	}
 
 	/**
@@ -476,6 +570,47 @@ public class SecureBaseObject extends BaseObject {
 	}
 
 	/**
+	 * Read the key store the settings name (a class path resource or a local file), without caching it.
+	 * 
+	 * @param passphrase used to load the KeyStore
+	 * @return a new KeyStore
+	 * @throws IOException if it can't be read (a wrong password too)
+	 */
+	private KeyStore loadKeyStore(char[] passphrase) throws IOException, KeyStoreException, NoSuchAlgorithmException, CertificateException {
+		KeyStore ks = KeyStore.getInstance(getKeyStoreType());
+
+		String keyStoreFileName = getKeyStoreFileName();
+
+		if( keyStoreFileName == null ) {
+			throw new IllegalStateException("Keystore file location is not defined.  Set the '"+PROPERTY_KEY_STORE_NAME+"' property.");
+		}
+
+		/*
+		 * If you run a bug detector this will show up as a bug...
+		 * Calling this.getClass().getResource(...) could give results other than expected if this class is extended by a class in another package
+		 * In this case we want that behavior.  It allows a property file to be replaced or overwritten by the extending class. 
+		 */
+		//  See if it's available as a resource
+		InputStream resource = getClass().getResourceAsStream(keyStoreFileName);
+		if( resource == null ) {
+			File f = new File(keyStoreFileName);
+
+			if( f.exists() == false) {
+				throw new IllegalStateException("KeyStore file not found ("+f+")");
+			}
+
+			resource = new FileInputStream(f);			
+		}
+
+		//  try-with-resources so the stream is closed even if load fails (bad password, corrupt file)
+		try(InputStream in = resource) {
+			ks.load(in, passphrase);
+		}
+		return ks;
+	}
+
+
+	/**
 	 * @param passphrase used to load the KeyStore (only the first time, the KeyStore is cached).
 	 * @return the KeyStore used to initialize the SSLContext.
 	 * 
@@ -491,37 +626,7 @@ public class SecureBaseObject extends BaseObject {
 				if( ret == null ) {
 
 					try {
-
-						KeyStore ks = KeyStore.getInstance(getKeyStoreType());
-
-						String keyStoreFileName = getKeyStoreFileName();
-
-						if( keyStoreFileName == null ) {
-							throw new IllegalStateException("Keystore file location is not defined.  Set the '"+PROPERTY_KEY_STORE_NAME+"' property.");
-						}
-
-						/*
-						 * If you run a bug detector this will show up as a bug...
-						 * Calling this.getClass().getResource(...) could give results other than expected if this class is extended by a class in another package
-						 * In this case we want that behavior.  It allows a property file to be replaced or overwritten by the extending class. 
-						 */
-						//  See if it's available as a resource
-						InputStream resource = getClass().getResourceAsStream(keyStoreFileName);
-						if( resource == null ) {
-							File f = new File(keyStoreFileName);
-
-							if( f.exists() == false) {
-								throw new IllegalStateException("KeyStore file not found ("+f+")");
-							}
-
-							resource = new FileInputStream(f);			
-						}
-
-						//  try-with-resources so the stream is closed even if load fails (bad password, corrupt file)
-						try(InputStream in = resource) {
-							ks.load(in, passphrase);
-						}
-
+						KeyStore ks = loadKeyStore(passphrase);
 						keyStore = ret = ks;
 					} catch ( KeyStoreException | NoSuchAlgorithmException | CertificateException e) {
 						throw new IOException(e);
