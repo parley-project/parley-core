@@ -27,20 +27,32 @@ package us.bringardner.parley.core.util;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.security.KeyManagementException;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
 import java.security.UnrecoverableKeyException;
 import java.security.cert.CertificateException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 import javax.net.SocketFactory;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
+import us.bringardner.parley.core.NamedExecutors;
 import us.bringardner.parley.core.SecureBaseObject;
 
 
@@ -63,7 +75,10 @@ public class SocketClient extends SecureBaseObject {
 
 	public static final String PROPERTY_IS_SO_LINGER = SocketOptions.PROPERTY_IS_SO_LINGER;
 
-	/** How long (in milliseconds) {@link #getSocket(String, int)} waits for the connection to be made. */
+	/**
+	 * How long (in milliseconds) {@link #getSocket(String, int)} waits for the connection to be made. The time covers the look up
+	 * of the host name and every connection attempt together, see {@link #getSocket(String, int)}.
+	 */
 	public static final String PROPERTY_CONNECT_TIMEOUT = "connectTimeout";
 
 	/**
@@ -195,18 +210,48 @@ public class SocketClient extends SecureBaseObject {
 		}
 	}
 
+	/** The most host name look ups that can wait for the name servers at once, in all the clients of this JVM */
+	static final int MAX_LOOKUP_THREADS = 32;
+
+	/** The threads that look up host names for a client that is not given its own (see {@link #setLookupPool}) */
+	private static final class Lookups {
+		static final ThreadPoolExecutor SHARED = NamedExecutors.cached("ParleyDnsLookup", MAX_LOOKUP_THREADS);
+	}
+
+	private static final Pattern IPV4_LITERAL = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}");
+
+	private volatile ThreadPoolExecutor lookupPool;
+
+	/** For tests: the threads this client looks up host names on, null for the shared ones */
+	void setLookupPool(ThreadPoolExecutor pool) {
+		lookupPool = pool;
+	}
+
+	/** What makes a socket that is not connected yet */
+	private interface SocketSource {
+		Socket create() throws IOException;
+	}
+
 	/**
 	 * Create a socket connected to the host:port and configured with the appropriate timeout values.
-	 * The connection attempt gives up after {@link #getConnectTimeout()} milliseconds
-	 * (with a SocketTimeoutException). A secure socket has finished its TLS handshake when it is
-	 * returned, so set TLS options (enabled protocols, say) in {@link #configure(Socket)}.
-	 * If anything fails the socket is closed before the exception is thrown.
+	 * <p>
+	 * <b>The time.</b> {@link #getConnectTimeout()} limits the whole of connecting: looking up the host name and every connection
+	 * attempt together, not each one. When it runs out the call fails with a SocketTimeoutException. A host that is given as an IP
+	 * address needs no look up. A name that has several addresses is tried address by address, in the order the look up gives them,
+	 * and each attempt gets an equal share of the time that is left, so an address that never answers cannot use all of it. When
+	 * every address fails, the last failure is thrown with the earlier ones attached as suppressed exceptions. The look up cannot be
+	 * cancelled, so when it times out it carries on in the background until the name servers answer or give up; at most
+	 * {@value #MAX_LOOKUP_THREADS} can do that at once, and past that a call fails at once. A connect timeout of 0 means no limit:
+	 * the look up runs on the calling thread and each address is tried with no time limit.
+	 * <p>
+	 * A secure socket has finished its TLS handshake when it is returned, so set TLS options (enabled protocols, say) in
+	 * {@link #configure(Socket)}. If anything fails the socket is closed before the exception is thrown.
 	 * <p>
 	 * A custom {@link #getSocketFactory()} that can't create unconnected sockets is handled too:
-	 * when it is an SSLSocketFactory and a connect timeout is set, a plain socket is connected with
-	 * the timeout and the factory puts TLS on it. Any other such factory connects with
-	 * {@code createSocket(host, port)}, which has no timeout (the connect can take as long as the
-	 * operating system allows).
+	 * when it is an SSLSocketFactory and a connect timeout is set, a plain socket is connected as above
+	 * and the factory puts TLS on it. Any other such factory connects with
+	 * {@code createSocket(host, port)}, which has no time limit and tries one address (the look up and the connect can take as long as
+	 * the operating system allows).
 	 *
 	 * @param host
 	 * @param port
@@ -231,15 +276,17 @@ public class SocketClient extends SecureBaseObject {
 				ret = null;
 			}
 			int connectTimeout = getConnectTimeout();
+			long deadline = connectTimeout > 0 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(connectTimeout) : 0;
 			if( ret != null ) {
-				ret.connect(new InetSocketAddress(host, port), connectTimeout);
+				InetAddress[] addresses = addressesOf(host, connectTimeout, deadline);
+				ret = connectToAny(host, port, addresses, connectTimeout, deadline, ret, sf::createSocket);
 			} else if( connectTimeout > 0 && sf instanceof SSLSocketFactory ) {
-				//  createSocket(host, port) would connect with no timeout. Connect a plain socket with
-				//  the timeout and let the factory put TLS on it (host name check and SNI included,
+				//  createSocket(host, port) would connect with no timeout. Connect a plain socket as above
+				//  and let the factory put TLS on it (host name check and SNI included,
 				//  as the factory does them). Until that works ret is the plain socket, so it is closed
 				//  below if anything fails.
-				ret = new Socket();
-				ret.connect(new InetSocketAddress(host, port), connectTimeout);
+				InetAddress[] addresses = addressesOf(host, connectTimeout, deadline);
+				ret = connectToAny(host, port, addresses, connectTimeout, deadline, null, Socket::new);
 				ret = ((SSLSocketFactory) sf).createSocket(ret, host, port, true);
 			} else {
 				//  Not a TLS factory (it may route the connection its own way), or no timeout wanted:
@@ -268,7 +315,164 @@ public class SocketClient extends SecureBaseObject {
 	}
 
 	/**
-	 * @return how long (in milliseconds) to wait for a connection to be made. 0 means no limit.
+	 * Find the addresses of a host name. {@link #getSocket(String, int)} calls this, with the time that is left, unless the host is
+	 * an IP address. A subclass can override it to look names up another way. It is called on a helper thread when a connect timeout
+	 * is set.
+	 *
+	 * @param host a host name
+	 * @return the addresses of the host, at least one
+	 * @throws UnknownHostException if the name cannot be looked up
+	 */
+	protected InetAddress[] resolve(String host) throws UnknownHostException {
+		return InetAddress.getAllByName(host);
+	}
+
+	/** @return true if the host is an IP address, which needs no look up */
+	private static boolean isLiteral(String host) {
+		return host.indexOf(':') >= 0 || IPV4_LITERAL.matcher(host).matches();
+	}
+
+	/** The addresses to try, each carrying the host name it was asked for (the TLS host name check and SNI use it) */
+	private InetAddress[] addressesOf(String host, int connectTimeout, long deadline) throws IOException {
+		InetAddress[] found;
+		if( isLiteral(host) ) {
+			found = new InetAddress[] { InetAddress.getByName(host) };
+		} else if( connectTimeout <= 0 ) {
+			found = resolve(host);
+		} else {
+			found = lookUp(host, connectTimeout, deadline);
+		}
+		if( found == null || found.length == 0 ) {
+			throw new UnknownHostException("No address was found for " + host);
+		}
+		InetAddress[] ret = new InetAddress[found.length];
+		for(int i = 0; i < found.length; i++) {
+			InetAddress a = found[i];
+			if( a instanceof Inet6Address && ((Inet6Address) a).getScopeId() != 0 ) {
+				ret[i] = Inet6Address.getByAddress(host, a.getAddress(), ((Inet6Address) a).getScopeId());
+			} else {
+				ret[i] = InetAddress.getByAddress(host, a.getAddress());
+			}
+		}
+		return ret;
+	}
+
+	/** Look a name up on a helper thread, giving up when the time that is left runs out */
+	private InetAddress[] lookUp(String host, int connectTimeout, long deadline) throws IOException {
+		long left = deadline - System.nanoTime();
+		if( left <= 0 ) {
+			throw new SocketTimeoutException("Looking up the host name " + host + " took longer than the connect timeout of " + connectTimeout + " ms");
+		}
+		ThreadPoolExecutor pool = lookupPool;
+		if( pool == null ) {
+			pool = Lookups.SHARED;
+		}
+		Future<InetAddress[]> job;
+		try {
+			job = pool.submit(() -> resolve(host));
+		} catch (RejectedExecutionException e) {
+			SocketTimeoutException ex = new SocketTimeoutException("Could not look up the host name " + host
+					+ ": the most host name look ups that can wait at once (" + pool.getMaximumPoolSize() + ") are already waiting for the name servers");
+			ex.initCause(e);
+			throw ex;
+		}
+		try {
+			return job.get(left, TimeUnit.NANOSECONDS);
+		} catch (TimeoutException e) {
+			job.cancel(true);
+			throw new SocketTimeoutException("Looking up the host name " + host + " took longer than the connect timeout of " + connectTimeout + " ms");
+		} catch (InterruptedException e) {
+			job.cancel(true);
+			Thread.currentThread().interrupt();
+			InterruptedIOException ex = new InterruptedIOException("Interrupted while looking up the host name " + host);
+			ex.initCause(e);
+			throw ex;
+		} catch (ExecutionException e) {
+			Throwable c = e.getCause();
+			if( c instanceof UnknownHostException ) {
+				//  made on this thread, so the stack trace is of the caller
+				UnknownHostException ex = new UnknownHostException(c.getMessage());
+				ex.initCause(c);
+				throw ex;
+			} else if( c instanceof IOException ) {
+				throw new IOException("Looking up the host name " + host + " failed: " + c.getMessage(), c);
+			} else if( c instanceof RuntimeException ) {
+				throw (RuntimeException) c;
+			} else if( c instanceof Error ) {
+				throw (Error) c;
+			}
+			throw new IOException("Looking up the host name " + host + " failed", c);
+		}
+	}
+
+	/**
+	 * How long one attempt may take: an equal share of the time that is left.
+	 *
+	 * @param leftNanos the time left, more than 0
+	 * @param attempts how many addresses are still to be tried, 1 or more
+	 * @return milliseconds, at least 1 (0 would mean no limit)
+	 */
+	static int share(long leftNanos, int attempts) {
+		long ms = TimeUnit.NANOSECONDS.toMillis(leftNanos) / Math.max(1, attempts);
+		return (int) Math.max(1, Math.min(Integer.MAX_VALUE, ms));
+	}
+
+	/**
+	 * Connect to the first address that answers. Every socket it makes that does not connect is closed.
+	 *
+	 * @param first a socket that is not connected, to use for the first attempt (null to make one)
+	 * @param deadline when to give up (System.nanoTime), 0 for no limit
+	 */
+	private Socket connectToAny(String host, int port, InetAddress[] addresses, int connectTimeout, long deadline, Socket first, SocketSource source) throws IOException {
+		IOException last = null;
+		Socket s = first;
+		for(int i = 0; i < addresses.length; i++) {
+			int timeout = 0;
+			if( deadline != 0 ) {
+				long left = deadline - System.nanoTime();
+				if( left <= 0 ) {
+					closeQuietly(s);
+					SocketTimeoutException ex = new SocketTimeoutException("Connecting to " + host + ":" + port + " took longer than the connect timeout of "
+							+ connectTimeout + " ms (it covers the host name look up and every address)");
+					if( last != null ) {
+						ex.addSuppressed(last);
+					}
+					throw ex;
+				}
+				timeout = share(left, addresses.length - i);
+			}
+			try {
+				if( s == null ) {
+					s = source.create();
+				}
+				s.connect(new InetSocketAddress(addresses[i], port), timeout);
+				return s;
+			} catch (IOException e) {
+				closeQuietly(s);
+				s = null;
+				if( last != null ) {
+					e.addSuppressed(last);
+				}
+				last = e;
+			} catch (RuntimeException e) {
+				closeQuietly(s);
+				throw e;
+			}
+		}
+		throw last;
+	}
+
+	private static void closeQuietly(Socket s) {
+		if( s != null ) {
+			try {
+				s.close();
+			} catch (IOException e) {
+			}
+		}
+	}
+
+	/**
+	 * @return how long (in milliseconds) to wait for a connection to be made, host name look up included. 0 means no limit.
 	 */
 	public int getConnectTimeout() {
 		if( connectTimeout < 0 ) {
@@ -283,7 +487,7 @@ public class SocketClient extends SecureBaseObject {
 	}
 
 	/**
-	 * @param value how long (in milliseconds) to wait for a connection to be made. 0 means no limit.
+	 * @param value how long (in milliseconds) to wait for a connection to be made, host name look up included. 0 means no limit.
 	 */
 	public void setConnectTimeout(int value) {
 		connectTimeout = value;

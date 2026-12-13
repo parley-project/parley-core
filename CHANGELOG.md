@@ -2,6 +2,24 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Changed (2026-12-13: connectTimeout covers the host name look up, and every address is tried)
+
+- **`SocketClient.getSocket` keeps the promise of `connectTimeout`.** Before, the setting started only after the host name had
+  been looked up, and the look up has no limit of its own (it lasts as long as the system's name server settings allow), so a slow
+  name server made the call take far longer than the setting. Now the look up and every connection attempt share one budget of
+  `connectTimeout`, and the call fails with a `SocketTimeoutException` when it runs out. The look up runs on a helper thread (at
+  most 32 at once in the JVM, from `NamedExecutors.cached`), and when it times out it carries on in the background until the name
+  servers answer or give up, since Java cannot cancel it; when 32 are already waiting the next call fails at once and says so.
+  A host given as an IP address is not looked up and uses no helper thread. `connectTimeout=0` keeps no limit: the look up runs on
+  the calling thread and each address is tried with no time limit. Override the new `protected InetAddress[] resolve(String host)`
+  to look names up another way.
+- **A name with several addresses is tried address by address.** Until now only the first address was tried, so a host whose
+  first address (an IPv6 one, say) was down failed even when its others worked. The addresses are tried in the order the look up
+  gives them, each attempt gets an equal share of the time that is left, and when all fail the last failure is thrown with the
+  earlier ones attached as suppressed exceptions. The socket still carries the host name it was asked for, so the TLS host name
+  check and SNI are as before. A custom socket factory that can only connect with `createSocket(host, port)` is unchanged and still
+  has no limit.
+
 ### Added (2026-12-13: NamedExecutors has bounded forms)
 
 - **`NamedExecutors.cached(name, maxThreads)`** and **`NamedExecutors.fixed(name, threads, idle, maxQueued)`** make an executor
