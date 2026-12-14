@@ -2,6 +2,18 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-14: ExpiringCache tells a listener when an answer leaves)
+
+- **`ExpiringCacheListener`** has one method for each way an answer leaves an `ExpiringCache`: `expired` (found to have run out of
+  time when its key is asked for or removed, since nothing runs in the background), `evicted` (pushed out because the cache was
+  full) and `removed` (forgotten by `remove(key)`). **`ExpiringCacheAdapter`** implements all three with empty bodies, so an owner
+  overrides only the ones it wants. The listener is given with the new constructor
+  `ExpiringCache(maxEntries, nanoClock, listener)`; the existing constructors and the cache's behavior without a listener are
+  unchanged. `clear()` and a `put` over an existing answer are not reported, because the owner makes those calls itself, and a kept
+  failure holds no answer and is not reported. The cache collects the answers that are leaving while it holds its lock, lets the
+  lock go, and then calls the listener on the thread that caused the removal, so a slow listener never blocks other users of the
+  cache and may call the cache itself. A listener that throws a `RuntimeException` is logged and the cache goes on.
+
 ### Changed (2026-12-13: connectTimeout covers the host name look up, and every address is tried)
 
 - **`SocketClient.getSocket` keeps the promise of `connectTimeout`.** Before, the setting started only after the host name had

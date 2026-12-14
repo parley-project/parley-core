@@ -24,8 +24,11 @@
  */
 package us.bringardner.parley.core.cache;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
@@ -59,6 +62,9 @@ import java.util.function.Predicate;
  * {@link #get(Object, long, long, long, Loader)}, has the exception kept for that long, and until it expires every caller for the
  * key gets that same exception object (with its original stack trace) and the source is not asked. Only an {@link Exception} is kept;
  * an {@link Error} and an {@link InterruptedException} are not. A caller that uses {@link #put} keeps only what it chooses to put.</li>
+ * <li><b>Leaving.</b> An owner that must clean up after an answer gives the cache an {@link ExpiringCacheListener}, which is told
+ * when an answer expires, is evicted or is removed with {@link #remove(Object)}, on the thread that caused it and after the lock
+ * is let go. {@link #clear()} and a {@link #put} over an existing answer are not reported.</li>
  * </ul>
  * <p>
  * The cache holds the object it is given, not a copy; a caller that hands out a collection should put an unmodifiable one.
@@ -177,6 +183,26 @@ public class ExpiringCache<K, V> {
 	private long hits;
 	private long misses;
 	private long evictions;
+	private final ExpiringCacheListener<K, V> listener;
+	// answers that left while the lock was held, to be reported once it is let go; guarded by this
+	private List<Leaving<K, V>> leaving = new ArrayList<>();
+
+	private enum Why {
+		EXPIRED, EVICTED, REMOVED
+	}
+
+	/** An answer that has left and is to be reported to the listener */
+	private static final class Leaving<K, V> {
+		private final Why why;
+		private final K key;
+		private final V value;
+
+		private Leaving(Why why, K key, V value) {
+			this.why = why;
+			this.key = key;
+			this.value = value;
+		}
+	}
 
 	/**
 	 * A cache that reads the time from {@link System#nanoTime()}.
@@ -184,7 +210,7 @@ public class ExpiringCache<K, V> {
 	 * @param maxEntries the most it keeps; 1 or more
 	 */
 	public ExpiringCache(int maxEntries) {
-		this(maxEntries, System::nanoTime);
+		this(maxEntries, System::nanoTime, null);
 	}
 
 	/**
@@ -193,11 +219,23 @@ public class ExpiringCache<K, V> {
 	 * @throws IllegalArgumentException if maxEntries is less than 1
 	 */
 	public ExpiringCache(int maxEntries, LongSupplier nanoClock) {
+		this(maxEntries, nanoClock, null);
+	}
+
+	/**
+	 * @param maxEntries the most it keeps; 1 or more
+	 * @param nanoClock the time in nanoseconds, as {@link System#nanoTime()} gives it (a test gives its own)
+	 * @param listener told when an answer expires, is evicted or is removed; null for none (to use the system clock, give
+	 * {@code System::nanoTime})
+	 * @throws IllegalArgumentException if maxEntries is less than 1
+	 */
+	public ExpiringCache(int maxEntries, LongSupplier nanoClock, ExpiringCacheListener<K, V> listener) {
 		if (maxEntries < 1) {
 			throw new IllegalArgumentException("maxEntries must be at least 1: " + maxEntries);
 		}
 		this.maxEntries = maxEntries;
 		this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
+		this.listener = listener;
 		final int max = maxEntries;
 		// access order, so the entry that goes when the cache is full is the one used least recently
 		this.entries = new LinkedHashMap<K, Kept<V>>(16, 0.75f, true) {
@@ -207,6 +245,7 @@ public class ExpiringCache<K, V> {
 			protected boolean removeEldestEntry(Map.Entry<K, Kept<V>> eldest) {
 				if (size() > max) {
 					evictions++;
+					leave(Why.EVICTED, eldest.getKey(), eldest.getValue());
 					return true;
 				}
 				return false;
@@ -227,8 +266,54 @@ public class ExpiringCache<K, V> {
 	 * @return what is kept for it, or null when nothing is kept or it has expired
 	 * @throws NullPointerException if key is null
 	 */
-	public synchronized Kept<V> get(K key) {
-		return lookup(key, false);
+	public Kept<V> get(K key) {
+		Kept<V> kept;
+		List<Leaving<K, V>> gone;
+		synchronized (this) {
+			kept = lookup(key, false);
+			gone = takeLeaving();
+		}
+		report(gone);
+		return kept;
+	}
+
+	/** Notes that an answer is leaving, to be reported when the lock is let go; a kept failure holds no answer and is not noted */
+	private void leave(Why why, K key, Kept<V> kept) {
+		if (listener != null && kept.failure == null) {
+			leaving.add(new Leaving<>(why, key, kept.value));
+		}
+	}
+
+	/** @return what has left since the last call, in order; only called with the lock held */
+	private List<Leaving<K, V>> takeLeaving() {
+		if (leaving.isEmpty()) {
+			return Collections.emptyList();
+		}
+		List<Leaving<K, V>> ret = leaving;
+		leaving = new ArrayList<>();
+		return ret;
+	}
+
+	/** Tells the listener what has left; the lock is not held */
+	private void report(List<Leaving<K, V>> gone) {
+		for (Leaving<K, V> l : gone) {
+			try {
+				switch (l.why) {
+				case EXPIRED:
+					listener.expired(l.key, l.value);
+					break;
+				case EVICTED:
+					listener.evicted(l.key, l.value);
+					break;
+				default:
+					listener.removed(l.key, l.value);
+					break;
+				}
+			} catch (RuntimeException e) {
+				System.getLogger(ExpiringCache.class.getName()).log(System.Logger.Level.WARNING,
+						"The listener of " + this + " failed for " + l.why + " of the key " + l.key, e);
+			}
+		}
 	}
 
 	/**
@@ -243,6 +328,7 @@ public class ExpiringCache<K, V> {
 		}
 		if (nanoClock.getAsLong() - kept.expiresAt >= 0) {
 			entries.remove(key);
+			leave(Why.EXPIRED, key, kept);
 			misses++;
 			return null;
 		}
@@ -300,24 +386,31 @@ public class ExpiringCache<K, V> {
 	public <X extends Exception> V get(K key, long foundNanos, long noneNanos, long failureNanos, Loader<? super K, V, X> loader,
 			Predicate<? super V> none) throws X {
 		while (true) {
-			Flight<V> flight;
+			Flight<V> flight = null;
 			boolean leader = false;
 			long readIn = 0;
+			Kept<V> kept;
+			List<Leaving<K, V>> gone;
 			synchronized (this) {
-				Kept<V> kept = lookup(key, true);
-				if (kept != null) {
-					if (kept.failure != null) {
-						throw ExpiringCache.<X>sneaky(kept.failure);
+				kept = lookup(key, true);
+				if (kept == null) {
+					flight = loading.get(key);
+					if (flight == null) {
+						flight = new Flight<>();
+						loading.put(key, flight);
+						leader = true;
+						readIn = generation;
 					}
-					return kept.value;
 				}
-				flight = loading.get(key);
-				if (flight == null) {
-					flight = new Flight<>();
-					loading.put(key, flight);
-					leader = true;
-					readIn = generation;
+				gone = takeLeaving();
+			}
+			// an answer that was found to have expired is reported before the load, with the lock let go
+			report(gone);
+			if (kept != null) {
+				if (kept.failure != null) {
+					throw ExpiringCache.<X>sneaky(kept.failure);
 				}
+				return kept.value;
 			}
 			if (leader) {
 				return lead(key, flight, readIn, foundNanos, noneNanos, failureNanos, loader, none);
@@ -398,12 +491,17 @@ public class ExpiringCache<K, V> {
 		throw (X) t;
 	}
 
-	private synchronized void putFailure(K key, Exception failure, long failureNanos, long readInGeneration) {
-		if (failureNanos <= 0 || readInGeneration != generation) {
-			return;
+	private void putFailure(K key, Exception failure, long failureNanos, long readInGeneration) {
+		List<Leaving<K, V>> gone;
+		synchronized (this) {
+			if (failureNanos <= 0 || readInGeneration != generation) {
+				return;
+			}
+			long ttl = Math.min(failureNanos, FOREVER_NANOS);
+			entries.put(key, new Kept<V>(null, nanoClock.getAsLong() + ttl, failure));
+			gone = takeLeaving();
 		}
-		long ttl = Math.min(failureNanos, FOREVER_NANOS);
-		entries.put(key, new Kept<V>(null, nanoClock.getAsLong() + ttl, failure));
+		report(gone);
 	}
 
 	/** @return the generation to give to {@link #put} for an answer read now */
@@ -420,27 +518,42 @@ public class ExpiringCache<K, V> {
 	 * @param readInGeneration the {@link #generation()} noted before the source was asked
 	 * @throws NullPointerException if key is null
 	 */
-	public synchronized void put(K key, V value, long timeToLiveNanos, long readInGeneration) {
+	public void put(K key, V value, long timeToLiveNanos, long readInGeneration) {
 		Objects.requireNonNull(key, "key");
-		if (timeToLiveNanos <= 0 || readInGeneration != generation) {
-			return;
+		List<Leaving<K, V>> gone;
+		synchronized (this) {
+			if (timeToLiveNanos <= 0 || readInGeneration != generation) {
+				return;
+			}
+			long ttl = Math.min(timeToLiveNanos, FOREVER_NANOS);
+			entries.put(key, new Kept<V>(value, nanoClock.getAsLong() + ttl, null));
+			gone = takeLeaving();
 		}
-		long ttl = Math.min(timeToLiveNanos, FOREVER_NANOS);
-		entries.put(key, new Kept<V>(value, nanoClock.getAsLong() + ttl, null));
+		report(gone);
 	}
 
 	/**
-	 * Forget one answer. Does not start a new generation: an answer for this key that is being read now may still be kept.
+	 * Forget one answer. Does not start a new generation: an answer for this key that is being read now may still be kept. The
+	 * listener is told {@link ExpiringCacheListener#removed}, or {@link ExpiringCacheListener#expired} when the answer had already
+	 * run out of time.
 	 *
 	 * @param key what was asked
 	 * @throws NullPointerException if key is null
 	 */
-	public synchronized void remove(K key) {
+	public void remove(K key) {
 		Objects.requireNonNull(key, "key");
-		entries.remove(key);
+		List<Leaving<K, V>> gone;
+		synchronized (this) {
+			Kept<V> kept = entries.remove(key);
+			if (kept != null) {
+				leave(nanoClock.getAsLong() - kept.expiresAt >= 0 ? Why.EXPIRED : Why.REMOVED, key, kept);
+			}
+			gone = takeLeaving();
+		}
+		report(gone);
 	}
 
-	/** Forget everything and start a new generation; answers read before this are not kept */
+	/** Forget everything and start a new generation; answers read before this are not kept. The listener is not told. */
 	public synchronized void clear() {
 		generation++;
 		entries.clear();
