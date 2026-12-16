@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import us.bringardner.parley.core.NamedExecutors;
 import us.bringardner.parley.core.hub.Hub;
 import us.bringardner.parley.core.hub.HubAdmission;
+import us.bringardner.parley.core.hub.HubConnectSettings;
 import us.bringardner.parley.core.hub.HubConnection;
 import us.bringardner.parley.core.hub.HubDirection;
 import us.bringardner.parley.core.hub.HubListener;
@@ -117,8 +118,11 @@ public class InMemoryHub implements Hub {
 	}
 
 	@Override
-	public HubConnection connect(String host, int port, boolean secure, HubProcessorFactory factory)
-			throws IOException {
+	public HubConnection connect(HubConnectSettings settings) throws IOException {
+		String host = settings.getHost();
+		int port = settings.getPort();
+		boolean secure = settings.isSecure();
+		HubProcessorFactory factory = settings.getFactory();
 		checkOpen();
 		HubProcessorFactory clientFactory = factory != null ? factory : defaultFactory;
 		if (clientFactory == null) {

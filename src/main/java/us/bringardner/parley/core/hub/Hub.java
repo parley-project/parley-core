@@ -44,7 +44,21 @@ public interface Hub extends Closeable {
 	 * @return the connection; wait for onConnect before using it
 	 * @throws IOException if it can't connect
 	 */
-	HubConnection connect(String host, int port, boolean secure, HubProcessorFactory factory) throws IOException;
+	/**
+	 * Connect to a listener.
+	 * @throws java.net.SocketTimeoutException if the time in the settings passed before the connection was made
+	 */
+	HubConnection connect(HubConnectSettings settings) throws IOException;
+
+	default HubConnection connect(String host, int port, boolean secure, HubProcessorFactory factory) throws IOException {
+		return connect(new HubConnectSettings(host, port).secure(secure).factory(factory));
+	}
+
+	/** Same as the connect above, giving up when the connection is not made within the time (0 = the hub's own limit). */
+	default HubConnection connect(String host, int port, boolean secure, HubProcessorFactory factory, long connectTimeoutMillis)
+			throws IOException {
+		return connect(new HubConnectSettings(host, port).secure(secure).factory(factory).connectTimeout(connectTimeoutMillis));
+	}
 
 	/** Connect out, not secure, with the hub's default factory. */
 	default HubConnection connect(String host, int port) throws IOException {

@@ -71,6 +71,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 	private long deadline;
 	private long idleTimeout;
 	private long lastActivity = System.currentTimeMillis();
+	private volatile long lastIo = lastActivity;
 	private ScheduledFuture<?> deadlineFuture;
 	private ScheduledFuture<?> idleFuture;
 	private Throwable failure;
@@ -123,7 +124,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 			}
 			System.arraycopy(bytes, 0, buf, end, bytes.length);
 			end += bytes.length;
-			lastActivity = System.currentTimeMillis();
+			lastActivity = lastIo = System.currentTimeMillis();
 			if (!transportPaused && end - start > MAX_BUFFERED) {
 				transportPaused = true;
 				stop = true;
@@ -268,7 +269,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 			if (closedLocal || closingAfterFlush) {
 				throw new IOException("Connection is closed");
 			}
-			lastActivity = System.currentTimeMillis();
+			lastActivity = lastIo = System.currentTimeMillis();
 		}
 		sendBytes(data, offset, length);
 	}
@@ -340,6 +341,11 @@ public abstract class AbstractHubConnection implements HubConnection {
 		synchronized (lock) {
 			return deadline;
 		}
+	}
+
+	@Override
+	public long getLastActivity() {
+		return lastIo;
 	}
 
 	@Override
@@ -511,7 +517,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 					if (start == end) {
 						start = end = 0;
 					}
-					lastActivity = System.currentTimeMillis();
+					lastActivity = lastIo = System.currentTimeMillis();
 				}
 				checkFlow();
 				return n;

@@ -823,6 +823,21 @@ public abstract class HubConformanceTest {
 		assertArrayEquals(bytes("ping"), s.nextBytes());
 	}
 
+	@Test
+	void lastActivityMovesWithTraffic() throws Exception {
+		Hub hub = hub(null);
+		Recorders servers = new Recorders();
+		HubListener l = hub.listen(new HubListenerSettings(0).factory(servers));
+		HubConnection c = hub.connect(HOST, l.getPort(), false, new Recorders());
+		Recorder s = servers.next();
+		s.awaitConnected();
+		long before = c.getLastActivity();
+		Thread.sleep(30);
+		c.write(bytes("x"));
+		assertTrue(c.getLastActivity() > before);
+		assertArrayEquals(bytes("x"), s.nextBytes());
+	}
+
 	// ---- TLS
 
 	@Test

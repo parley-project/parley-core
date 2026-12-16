@@ -110,6 +110,9 @@ public interface HubConnection extends Closeable {
 	long getDeadline();
 
 	/** @param millis how long without traffic before onIdle fires (and again after each period), or 0 for none */
+	/** @return when this connection last had bytes read or written (milliseconds since 1970); idle time is measured from it */
+	long getLastActivity();
+
 	void setIdleTimeout(long millis);
 
 	long getIdleTimeout();
