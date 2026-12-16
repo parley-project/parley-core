@@ -216,6 +216,10 @@ public class InMemoryHub implements Hub {
 		}
 	}
 
+	java.util.concurrent.Executor getExecutor() {
+		return this::execute;
+	}
+
 	ScheduledExecutorService getScheduler() {
 		return scheduler;
 	}

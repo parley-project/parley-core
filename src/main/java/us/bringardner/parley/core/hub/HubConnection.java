@@ -39,7 +39,7 @@ public interface HubConnection extends Closeable {
 
 	// ---- TLS
 
-	/** @return true while TLS is on */
+	/** @return true once the TLS handshake has finished and until TLS is stopped (right after startTls it can still be false on a hub that does a real handshake) */
 	boolean isSecure();
 
 	/** @return the TLS protocol, or null if not secure */

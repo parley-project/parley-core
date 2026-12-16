@@ -22,6 +22,11 @@ public interface HubTlsProfile {
 		return null;
 	}
 
+	/** @return true if a client-role connection checks that the server's certificate is for the host it connected to */
+	default boolean isHostnameVerified() {
+		return true;
+	}
+
 	/** @return true if a server-role connection must be given a client certificate */
 	default boolean isClientAuthRequired() {
 		return false;

@@ -175,12 +175,18 @@ public abstract class HubConformanceTest {
 		}
 	}
 
-	private static HubOwner ownerWithTls() throws Exception {
+	/** @return the TLS profile the tests give their hubs; a hub that does a real handshake overrides it with one that has keys */
+	protected HubTlsProfile tlsProfile() throws Exception {
 		final SSLContext context = SSLContext.getDefault();
+		return () -> context;
+	}
+
+	private HubOwner ownerWithTls() throws Exception {
+		final HubTlsProfile profile = tlsProfile();
 		return new HubOwner() {
 			@Override
 			public HubTlsProfile getTlsProfile(HubListener listener) {
-				return () -> context;
+				return profile;
 			}
 		};
 	}
@@ -774,18 +780,17 @@ public abstract class HubConformanceTest {
 
 		server.startTls();
 		client.startTls();
-		assertTrue(server.isSecure());
+		client.write(bytes("over tls"));
+		assertArrayEquals(bytes("over tls"), s.nextBytes());
+		waitFor(() -> server.isSecure() && client.isSecure());
 		assertEquals(HubTlsRole.SERVER, server.getTlsRole());
 		assertEquals(HubTlsRole.CLIENT, client.getTlsRole());
 		assertNotNull(server.getTlsProtocol());
 		assertNotNull(server.getTlsCipherSuite());
 		assertThrows(IOException.class, server::startTls);
 
-		client.write(bytes("over tls"));
-		assertArrayEquals(bytes("over tls"), s.nextBytes());
-
 		server.stopTls();
-		assertFalse(server.isSecure());
+		waitFor(() -> !server.isSecure());
 		assertNull(server.getTlsRole());
 		assertNull(server.getTlsProtocol());
 		assertThrows(IOException.class, server::stopTls);
@@ -813,18 +818,28 @@ public abstract class HubConformanceTest {
 		HubConnection control = hub.connect(HOST, l.getPort(), false, clients);
 		Recorder s = servers.next();
 		s.awaitConnected();
-		s.connection.get().startTls();
+		HubConnection controlServer = s.connection.get();
+		controlServer.startTls();
 		control.startTls();
+		waitFor(() -> control.isSecure() && controlServer.isSecure());
 
+		// the data connection: the side that connected plays the TLS server, the side that accepted plays the client
 		HubConnection data = hub.connect(HOST, l.getPort(), false, clients);
-		servers.next().awaitConnected();
+		Recorder d = servers.next();
+		d.awaitConnected();
+		HubConnection dataAccepted = d.connection.get();
 		data.startTls(HubTlsRole.SERVER, control);
+		dataAccepted.startTls(HubTlsRole.CLIENT, controlServer);
+		data.write(bytes("data"));
+		assertArrayEquals(bytes("data"), d.nextBytes());
+		waitFor(() -> data.isSecure() && dataAccepted.isSecure());
 		assertEquals(HubTlsRole.SERVER, data.getTlsRole());
+		assertEquals(HubTlsRole.CLIENT, dataAccepted.getTlsRole());
 		assertEquals(HubDirection.OUTBOUND, data.getDirection());
 
-		HubConnection plain = hub.connect(HOST, l.getPort(), false, clients);
+		// a connection that is not secure has no session to resume
+		HubConnection notSecure = hub.connect(HOST, l.getPort(), false, clients);
 		servers.next().awaitConnected();
-		HubConnection notSecure = plain;
 		HubConnection another = hub.connect(HOST, l.getPort(), false, clients);
 		servers.next().awaitConnected();
 		assertThrows(IOException.class, () -> another.startTls(null, notSecure));
@@ -840,16 +855,11 @@ public abstract class HubConformanceTest {
 		HubConnection client = hub.connect(HOST, l.getPort(), true, clients);
 		Recorder s = servers.next();
 		s.awaitConnected();
-		assertTrue(client.isSecure());
-		assertTrue(s.connection.get().isSecure());
+		client.write(bytes("hello"));
+		assertArrayEquals(bytes("hello"), s.nextBytes());
+		waitFor(() -> client.isSecure() && s.connection.get().isSecure());
 		assertEquals(HubTlsRole.SERVER, s.connection.get().getTlsRole());
-	}
-
-	@Test
-	void speakingPlainToASecureListenerFails() throws Exception {
-		Hub hub = hub(ownerWithTls());
-		HubListener l = hub.listen(new HubListenerSettings(0).secure(true).factory(new Recorders()));
-		assertThrows(IOException.class, () -> hub.connect(HOST, l.getPort(), false, new Recorders()));
+		assertEquals(HubTlsRole.CLIENT, client.getTlsRole());
 	}
 
 	// ---- more than one hub
@@ -908,7 +918,7 @@ public abstract class HubConformanceTest {
 		return last;
 	}
 
-	private static void waitFor(java.util.function.BooleanSupplier condition) throws InterruptedException {
+	protected static void waitFor(java.util.function.BooleanSupplier condition) throws InterruptedException {
 		long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT);
 		while (!condition.getAsBoolean()) {
 			if (System.nanoTime() > end) {

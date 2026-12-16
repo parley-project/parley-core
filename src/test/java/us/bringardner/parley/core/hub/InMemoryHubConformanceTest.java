@@ -55,6 +55,24 @@ public class InMemoryHubConformanceTest extends HubConformanceTest {
 	}
 
 	@Test
+	void speakingPlainToASecureListenerFailsAtOnce() throws Exception {
+		final javax.net.ssl.SSLContext context = javax.net.ssl.SSLContext.getDefault();
+		Hub hub = newHub(new HubOwner() {
+			@Override
+			public HubTlsProfile getTlsProfile(HubListener listener) {
+				return () -> context;
+			}
+		});
+		try {
+			HubListener l = hub.listen(new HubListenerSettings(0).secure(true).factory(new Recorders()));
+			org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+					() -> hub.connect("localhost", l.getPort(), false, new Recorders()));
+		} finally {
+			hub.close();
+		}
+	}
+
+	@Test
 	void unknownProviderNameIsRefused() {
 		try {
 			Hubs.create("nope", null);
