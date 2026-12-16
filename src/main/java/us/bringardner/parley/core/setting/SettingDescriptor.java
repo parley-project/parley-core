@@ -58,6 +58,7 @@ public class SettingDescriptor {
 	private final Long min;
 	private final TimeUnit unit;
 	private final Long max;
+	private final List<SettingDescriptor> fields;
 	private final Consumer<String> setter;
 	private final Supplier<String> getter;
 
@@ -73,6 +74,7 @@ public class SettingDescriptor {
 		this.min = b.min;
 		this.unit = b.unit;
 		this.max = b.max;
+		this.fields = Collections.unmodifiableList(new ArrayList<>(b.fields));
 		this.setter = b.setter;
 		this.getter = b.getter;
 	}
@@ -141,6 +143,11 @@ public class SettingDescriptor {
 		return max;
 	}
 
+	/** @return the fields of one record for a {@link SettingType#RECORDS} setting, the first being the record's name; empty for any other type */
+	public List<SettingDescriptor> getFields() {
+		return fields;
+	}
+
 	/**
 	 * @return the value the object has now, as it would be written in a properties file; null when
 	 *         the descriptor has no getter or the object has no value
@@ -189,9 +196,58 @@ public class SettingDescriptor {
 				}
 			}
 			return "\"" + v + "\" is not one of " + String.join(", ", allowed);
+		case RECORDS:
+			return checkRecords(v);
 		default:
 			return null;
 		}
+	}
+
+	/** a value with no = is an older form that the object reads and checks itself */
+	private String checkRecords(String v) {
+		if( !Records.isRecords(v) ) {
+			return null;
+		}
+		java.util.List<java.util.Map<String, String>> records;
+		try {
+			records = Records.parse(v);
+		} catch (IllegalArgumentException e) {
+			return e.getMessage();
+		}
+		java.util.Set<String> names = new java.util.HashSet<>();
+		java.util.List<String> known = new ArrayList<>();
+		for (SettingDescriptor f : fields) {
+			known.add(f.getKey());
+		}
+		int number = 0;
+		for (java.util.Map<String, String> record : records) {
+			number++;
+			String where = "record " + number;
+			for (String key : record.keySet()) {
+				if( !known.contains(key) ) {
+					return where + ": \"" + key + "\" is not one of " + String.join(", ", known);
+				}
+			}
+			String name = record.get(fields.get(0).getKey());
+			if( name == null || name.isEmpty() ) {
+				return where + ": " + fields.get(0).getKey() + " is needed";
+			}
+			where = where + " (" + name + ")";
+			if( !names.add(name.toLowerCase(java.util.Locale.ROOT)) ) {
+				return where + ": the " + fields.get(0).getKey() + " is used twice";
+			}
+			for (SettingDescriptor f : fields) {
+				String value = record.get(f.getKey());
+				if( (value == null || value.isEmpty()) && f.isRequired() && f.getDefaultValue() == null ) {
+					return where + ": " + f.getKey() + " is needed";
+				}
+				String problem = f.check(value);
+				if( problem != null ) {
+					return where + ": " + f.getKey() + " " + problem;
+				}
+			}
+		}
+		return null;
 	}
 
 	private String checkRange(long number, String shown) {
@@ -240,6 +296,7 @@ public class SettingDescriptor {
 		private Long min;
 		private TimeUnit unit = TimeUnit.MILLISECONDS;
 		private Long max;
+		private final List<SettingDescriptor> fields = new ArrayList<>();
 		private Consumer<String> setter;
 		private Supplier<String> getter;
 
@@ -304,6 +361,20 @@ public class SettingDescriptor {
 			return this;
 		}
 
+		/**
+		 * For a {@link SettingType#RECORDS}: the fields of one record, the first being its name. A field is a
+		 * descriptor with no setter or getter; it can't be a list of records itself.
+		 */
+		public Builder fields(SettingDescriptor... fields) {
+			for (SettingDescriptor f : fields) {
+				if( f.getType() == SettingType.RECORDS ) {
+					throw new IllegalArgumentException("A field of a record can't be a list of records: " + f.getKey());
+				}
+				this.fields.add(f);
+			}
+			return this;
+		}
+
 		/** What gives the object a new value: it is called with the value as a String */
 		public Builder setter(Consumer<String> setter) {
 			this.setter = setter;
@@ -317,6 +388,9 @@ public class SettingDescriptor {
 		}
 
 		public SettingDescriptor build() {
+			if( type == SettingType.RECORDS && fields.isEmpty() ) {
+				throw new IllegalArgumentException("A list of records needs the fields of a record: " + key);
+			}
 			return new SettingDescriptor(this);
 		}
 	}

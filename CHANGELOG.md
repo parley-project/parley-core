@@ -2,6 +2,10 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-16: a setting that is a list of records)
+
+- **`SettingType.RECORDS`** is for a setting that comes in repeating groups, such as the servers a server may link to. Its descriptor gives the fields of one record with `Builder.fields(...)` (`getFields()`): each field is a descriptor (key, label, type, default, required, allowed values, range) with no setter or getter, the first is the record's name, and a field can't be a list of records. The value is written like `name=a,host=x,port=6697;name=b,host=y`: records separated by `;`, fields as `name=value` separated by `,`. **`Records`** reads and writes it (`parse`, `format`, `isRecords`): a name or value may not hold a comma, a semicolon or a line break. `check` tests every record: an unknown field, a missing required field, a name used twice (in any case), and each field's own type, range and allowed words, saying which record. A value with no `=` is an older form that the object reads and checks itself.
+
 ### Added (2026-12-14: ExpiringCache tells a listener when an answer leaves)
 
 - **`ExpiringCacheListener`** has one method for each way an answer leaves an `ExpiringCache`: `expired` (found to have run out of

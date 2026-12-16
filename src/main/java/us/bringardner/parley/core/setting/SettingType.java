@@ -31,5 +31,13 @@ public enum SettingType {
 	LIST,
 
 	/** Any text */
-	TEXT
+	TEXT,
+
+	/**
+	 * A list of records for a setting that comes in repeating groups, such as the servers a server may link to.
+	 * The descriptor gives the fields of one record ({@link SettingDescriptor#getFields()}); the value is
+	 * written as {@code name=a,host=x;name=b,host=y}: records separated by a semicolon, fields as
+	 * name=value separated by commas. The first field is the record's name and is unique. See {@link Records}.
+	 */
+	RECORDS
 }
