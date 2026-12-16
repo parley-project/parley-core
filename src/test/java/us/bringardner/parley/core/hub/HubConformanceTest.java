@@ -422,7 +422,7 @@ public abstract class HubConformanceTest {
 			assertTrue(reader.isAlive(), "the read should be waiting");
 			client.write(bytes("abc"));
 			client.write(bytes("def"));
-			client.close();
+			client.closeAfterFlush();
 			reader.join(WAIT * 1000);
 			assertFalse(reader.isAlive());
 			assertEquals("abcdef", new String(read.get(), StandardCharsets.UTF_8));
