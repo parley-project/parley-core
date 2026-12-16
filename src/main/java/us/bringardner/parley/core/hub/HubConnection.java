@@ -86,6 +86,12 @@ public interface HubConnection extends Closeable {
 	/** Send what was written, then close. */
 	void closeAfterFlush();
 
+	/**
+	 * For the owner's session handling: this connection has had too many failed logins. The processor gets
+	 * onTooManyLoginFailures (to send a closing line) and then the connection is closed after what was written is sent.
+	 */
+	void tooManyLoginFailures();
+
 	// ---- settings
 
 	/** Compress what is written and read from now on. */

@@ -19,6 +19,14 @@ public interface HubOwner {
 	}
 
 	/**
+	 * Called when the owner answered {@link HubAdmission#ADMITTED} but the connection did not come to be (it could not be
+	 * set up), so whatever the owner reserved for it can be given back. Not called for a connection that was made and
+	 * later closed: that is the processor's onClose.
+	 */
+	default void admissionRevoked(HubListener listener, String remoteHost, int remotePort) {
+	}
+
+	/**
 	 * @param listener the listener that answered {@link HubAdmission#BUSY}, or whose limit was reached
 	 * @return the bytes to write to the client before closing; empty for none
 	 */

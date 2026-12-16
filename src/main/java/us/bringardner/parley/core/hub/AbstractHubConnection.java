@@ -65,6 +65,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 	private boolean transportPaused;
 	private boolean deadlineDue;
 	private boolean idleDue;
+	private boolean tooManyDue;
 	private HubProcessor processor;
 	private HubDecoder decoder;
 	private long deadline;
@@ -296,6 +297,17 @@ public abstract class AbstractHubConnection implements HubConnection {
 			closingAfterFlush = true;
 		}
 		flushThenClose();
+	}
+
+	@Override
+	public void tooManyLoginFailures() {
+		synchronized (lock) {
+			if (closedLocal || closeDelivered) {
+				return;
+			}
+			tooManyDue = true;
+		}
+		signal();
 	}
 
 	// ---- settings
@@ -640,6 +652,13 @@ public abstract class AbstractHubConnection implements HubConnection {
 						}
 						closed();
 					}
+				};
+			}
+			if (tooManyDue) {
+				tooManyDue = false;
+				return () -> {
+					p.onTooManyLoginFailures(this);
+					closeAfterFlush();
 				};
 			}
 			if (deadlineDue) {

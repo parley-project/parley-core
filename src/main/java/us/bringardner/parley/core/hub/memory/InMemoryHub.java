@@ -159,6 +159,9 @@ public class InMemoryHub implements Hub {
 		HubProcessorFactory serverFactory = l.factory != null ? l.factory : server.defaultFactory;
 		if (serverFactory == null) {
 			l.release();
+			if (serverOwner != null) {
+				serverOwner.admissionRevoked(l, clientHost, clientPort);
+			}
 			return rejected(client, clientFactory, null);
 		}
 		InMemoryConnection accepted = new InMemoryConnection(server, l, HubDirection.INBOUND, "127.0.0.1", port,
@@ -171,6 +174,9 @@ public class InMemoryHub implements Hub {
 				accepted.startTls();
 			} catch (IOException e) {
 				l.release();
+				if (serverOwner != null) {
+					serverOwner.admissionRevoked(l, clientHost, clientPort);
+				}
 				throw new IOException("TLS handshake failed: " + e.getMessage(), e);
 			}
 		}

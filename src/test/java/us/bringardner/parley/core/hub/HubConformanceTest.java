@@ -766,6 +766,37 @@ public abstract class HubConformanceTest {
 		assertNull(c.getAttribute("session"));
 	}
 
+	@Test
+	void tooManyLoginFailuresGivesTheProcessorAChanceToSayGoodbyeThenClosesAfterFlush() throws Exception {
+		Hub hub = hub(null);
+		final Recorders clients = new Recorders();
+		HubProcessorFactory server = c -> new HubProcessor() {
+			@Override
+			public void onTooManyLoginFailures(HubConnection connection) {
+				try {
+					connection.write(bytes("bye\n"));
+				} catch (IOException e) {
+					throw new IllegalStateException(e);
+				}
+			}
+		};
+		Recorders serverSide = new Recorders();
+		final AtomicReference<HubConnection> accepted = new AtomicReference<>();
+		HubProcessorFactory capture = c -> {
+			accepted.set(c);
+			return server.create(c);
+		};
+		HubListener l = hub.listen(new HubListenerSettings(0).factory(capture));
+		hub.connect(HOST, l.getPort(), false, clients);
+		Recorder client = clients.next();
+		client.awaitConnected();
+		waitFor(() -> accepted.get() != null);
+		accepted.get().tooManyLoginFailures();
+		assertArrayEquals(bytes("bye\n"), client.nextBytes());
+		client.awaitClosed();
+		assertNotNull(serverSide);
+	}
+
 	// ---- TLS
 
 	@Test
