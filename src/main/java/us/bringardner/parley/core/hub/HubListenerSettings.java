@@ -12,6 +12,16 @@ public final class HubListenerSettings {
 	private int maxConnections;
 	private boolean oneShot;
 	private HubProcessorFactory factory;
+	private int backlog;
+	private boolean reuseAddress = true;
+	private int receiveBufferSize;
+	private int sendBufferSize;
+	private boolean tcpNoDelay = true;
+	private boolean keepAlive;
+	private long acceptErrorPause = DEFAULT_ACCEPT_ERROR_PAUSE;
+
+	/** The default of {@link #getAcceptErrorPause()}: one second */
+	public static final long DEFAULT_ACCEPT_ERROR_PAUSE = 1000;
 
 	/** @param port the port, or 0 for any free one */
 	public HubListenerSettings(int port) {
@@ -81,6 +91,76 @@ public final class HubListenerSettings {
 	/** @param factory the factory for this listener's connections, or null for the hub's default */
 	public HubListenerSettings factory(HubProcessorFactory factory) {
 		this.factory = factory;
+		return this;
+	}
+
+	/** @return the number of connections the system may queue before they are accepted, 0 = the system's default */
+	public int getBacklog() {
+		return backlog;
+	}
+
+	public HubListenerSettings backlog(int backlog) {
+		this.backlog = Math.max(0, backlog);
+		return this;
+	}
+
+	/** @return true if the port can be bound while old connections to it are in TIME_WAIT (default true) */
+	public boolean isReuseAddress() {
+		return reuseAddress;
+	}
+
+	public HubListenerSettings reuseAddress(boolean reuseAddress) {
+		this.reuseAddress = reuseAddress;
+		return this;
+	}
+
+	/** @return SO_RCVBUF in bytes for the connections of this listener, 0 = the system's default */
+	public int getReceiveBufferSize() {
+		return receiveBufferSize;
+	}
+
+	public HubListenerSettings receiveBufferSize(int bytes) {
+		this.receiveBufferSize = Math.max(0, bytes);
+		return this;
+	}
+
+	/** @return SO_SNDBUF in bytes for the connections of this listener, 0 = the system's default */
+	public int getSendBufferSize() {
+		return sendBufferSize;
+	}
+
+	public HubListenerSettings sendBufferSize(int bytes) {
+		this.sendBufferSize = Math.max(0, bytes);
+		return this;
+	}
+
+	/** @return TCP_NODELAY for the connections of this listener (default true) */
+	public boolean isTcpNoDelay() {
+		return tcpNoDelay;
+	}
+
+	public HubListenerSettings tcpNoDelay(boolean tcpNoDelay) {
+		this.tcpNoDelay = tcpNoDelay;
+		return this;
+	}
+
+	/** @return SO_KEEPALIVE for the connections of this listener (default false) */
+	public boolean isKeepAlive() {
+		return keepAlive;
+	}
+
+	public HubListenerSettings keepAlive(boolean keepAlive) {
+		this.keepAlive = keepAlive;
+		return this;
+	}
+
+	/** @return how long the listener stops accepting after an accept fails, in milliseconds (default 1000) */
+	public long getAcceptErrorPause() {
+		return acceptErrorPause;
+	}
+
+	public HubListenerSettings acceptErrorPause(long milliSeconds) {
+		this.acceptErrorPause = Math.max(0, milliSeconds);
 		return this;
 	}
 }

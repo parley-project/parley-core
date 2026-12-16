@@ -797,6 +797,32 @@ public abstract class HubConformanceTest {
 		assertNotNull(serverSide);
 	}
 
+	@Test
+	void socketSettingsDefaultToTheCommonCase() {
+		HubListenerSettings s = new HubListenerSettings(0);
+		assertTrue(s.isReuseAddress());
+		assertTrue(s.isTcpNoDelay());
+		assertFalse(s.isKeepAlive());
+		assertEquals(0, s.getBacklog());
+		assertEquals(0, s.getReceiveBufferSize());
+		assertEquals(0, s.getSendBufferSize());
+		assertEquals(HubListenerSettings.DEFAULT_ACCEPT_ERROR_PAUSE, s.getAcceptErrorPause());
+	}
+
+	@Test
+	void aListenerWithEverySocketSettingStillCarriesTraffic() throws Exception {
+		Hub hub = hub(null);
+		Recorders servers = new Recorders();
+		Recorders clients = new Recorders();
+		HubListener l = hub.listen(new HubListenerSettings(0).factory(servers).backlog(8).reuseAddress(false)
+				.receiveBufferSize(65536).sendBufferSize(65536).tcpNoDelay(false).keepAlive(true).acceptErrorPause(50));
+		HubConnection c = hub.connect(HOST, l.getPort(), false, clients);
+		Recorder s = servers.next();
+		s.awaitConnected();
+		c.write(bytes("ping"));
+		assertArrayEquals(bytes("ping"), s.nextBytes());
+	}
+
 	// ---- TLS
 
 	@Test
