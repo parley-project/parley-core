@@ -320,6 +320,62 @@ public abstract class HubConformanceTest {
 	}
 
 	@Test
+	void theMessageThrottleHoldsMessagesBackWithoutLosingOne() throws Exception {
+		Hub hub = hub(null);
+		Recorders servers = new Recorders();
+		HubListener l = hub.listen(new HubListenerSettings(0).factory(servers));
+		HubConnection client = hub.connect(HOST, l.getPort(), false, new Recorders());
+		Recorder s = servers.next();
+		s.awaitConnected();
+		HubConnection server = s.connection.get();
+		server.setDecoder(lines());
+		assertEquals(0, server.getInputPenalty());
+		assertThrows(IllegalArgumentException.class, () -> server.setInputThrottle(100, -1));
+		// each message moves the timer on 300 ms, and a burst of two (the limit of 300) is let through
+		server.setInputThrottle(300, 300);
+		assertEquals(300, server.getInputPenalty());
+		assertEquals(300, server.getInputLimit());
+		long start = System.nanoTime();
+		client.write(bytes("a\nb\nc\nd\ne\n"));
+		for (String expected : new String[] { "a", "b" }) {
+			assertEquals(expected, s.messages.poll(WAIT, TimeUnit.SECONDS));
+		}
+		assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 250, "the burst must not wait");
+		assertEquals("c", s.messages.poll(WAIT, TimeUnit.SECONDS));
+		assertEquals("d", s.messages.poll(WAIT, TimeUnit.SECONDS));
+		assertEquals("e", s.messages.poll(WAIT, TimeUnit.SECONDS));
+		long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+		// the third waits for 300 ms of the timer to pass, the fourth for another 300, the fifth for another 300
+		assertTrue(ms >= 800, "five messages in " + ms + " ms were not held back");
+		assertTrue(ms < 5000, "the held messages were too slow: " + ms + " ms");
+		// with no throttle nothing waits
+		server.setInputThrottle(0, 0);
+		assertEquals(0, server.getInputPenalty());
+		client.write(bytes("f\ng\nh\n"));
+		assertEquals("f", s.messages.poll(WAIT, TimeUnit.SECONDS));
+		assertEquals("g", s.messages.poll(WAIT, TimeUnit.SECONDS));
+		assertEquals("h", s.messages.poll(WAIT, TimeUnit.SECONDS));
+	}
+
+	@Test
+	void aMessageThatWaitsIsLetGoByANewThrottle() throws Exception {
+		Hub hub = hub(null);
+		Recorders servers = new Recorders();
+		HubListener l = hub.listen(new HubListenerSettings(0).factory(servers));
+		HubConnection client = hub.connect(HOST, l.getPort(), false, new Recorders());
+		Recorder s = servers.next();
+		s.awaitConnected();
+		HubConnection server = s.connection.get();
+		server.setDecoder(lines());
+		server.setInputThrottle(60000, 0);
+		client.write(bytes("one\ntwo\n"));
+		assertEquals("one", s.messages.poll(WAIT, TimeUnit.SECONDS));
+		assertNull(s.messages.poll(300, TimeUnit.MILLISECONDS), "the second message must wait a minute");
+		server.setInputThrottle(0, 0);
+		assertEquals("two", s.messages.poll(WAIT, TimeUnit.SECONDS));
+	}
+
+	@Test
 	void pausedReadingKeepsBytesUntilResumed() throws Exception {
 		Hub hub = hub(null);
 		Recorders servers = new Recorders();

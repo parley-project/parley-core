@@ -74,6 +74,11 @@ public abstract class AbstractHubConnection implements HubConnection {
 	private volatile long lastIo = lastActivity;
 	private ScheduledFuture<?> deadlineFuture;
 	private ScheduledFuture<?> idleFuture;
+	// the message throttle (null: none); a message it made wait is kept in heldMessage until its time comes
+	private MessageThrottle messageThrottle;
+	private boolean messageHeld;
+	private Object heldMessage;
+	private ScheduledFuture<?> throttleFuture;
 	private Throwable failure;
 
 	/**
@@ -411,6 +416,40 @@ public abstract class AbstractHubConnection implements HubConnection {
 			idleFuture.cancel(false);
 			idleFuture = null;
 		}
+		if (throttleFuture != null) {
+			throttleFuture.cancel(false);
+			throttleFuture = null;
+		}
+	}
+
+	@Override
+	public void setInputThrottle(long penaltyMillis, long limitMillis) {
+		if (limitMillis < 0) {
+			throw new IllegalArgumentException("limitMillis: " + limitMillis);
+		}
+		synchronized (lock) {
+			messageThrottle = penaltyMillis > 0 ? new MessageThrottle(penaltyMillis, limitMillis) : null;
+			if (throttleFuture != null) {
+				throttleFuture.cancel(false);
+				throttleFuture = null;
+			}
+		}
+		// a message that is waiting is judged again
+		signal();
+	}
+
+	@Override
+	public long getInputPenalty() {
+		synchronized (lock) {
+			return messageThrottle == null ? 0 : messageThrottle.getPenalty();
+		}
+	}
+
+	@Override
+	public long getInputLimit() {
+		synchronized (lock) {
+			return messageThrottle == null ? 0 : messageThrottle.getLimit();
+		}
 	}
 
 	@Override
@@ -646,7 +685,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 				failure = null;
 				return () -> fireError(t);
 			}
-			if (closedLocal || (inputEnded && start == end && !streamHeld)) {
+			if (closedLocal || (inputEnded && start == end && !streamHeld && !messageHeld)) {
 				closeDelivered = true;
 				start = end = 0;
 				return () -> {
@@ -675,28 +714,56 @@ public abstract class AbstractHubConnection implements HubConnection {
 				idleDue = false;
 				return () -> p.onIdle(this);
 			}
-			if (streamHeld || paused || end == start) {
+			if (streamHeld || paused) {
 				return null;
 			}
-			HubFrame frame;
-			try {
-				frame = decode();
-			} catch (RuntimeException e) {
-				start = end = 0;
-				return () -> {
-					fireError(e);
-					close();
-				};
-			}
-			if (frame == null) {
-				if (inputEnded) {
-					// the rest can never become a frame
-					start = end = 0;
-					continue;
+			final Object message;
+			if (messageHeld) {
+				message = heldMessage;
+			} else {
+				if (end == start) {
+					return null;
 				}
-				return null;
+				HubFrame frame;
+				try {
+					frame = decode();
+				} catch (RuntimeException e) {
+					start = end = 0;
+					return () -> {
+						fireError(e);
+						close();
+					};
+				}
+				if (frame == null) {
+					if (inputEnded) {
+						// the rest can never become a frame
+						start = end = 0;
+						continue;
+					}
+					return null;
+				}
+				message = frame.getMessage();
 			}
-			final Object message = frame.getMessage();
+			MessageThrottle t = messageThrottle;
+			if (t != null) {
+				long wait = t.admit(System.currentTimeMillis());
+				if (wait > 0) {
+					// the message waits, and the next is not decoded until it has gone
+					messageHeld = true;
+					heldMessage = message;
+					if (throttleFuture == null) {
+						throttleFuture = schedule(() -> {
+							synchronized (lock) {
+								throttleFuture = null;
+							}
+							signal();
+						}, wait);
+					}
+					return null;
+				}
+			}
+			messageHeld = false;
+			heldMessage = null;
 			return () -> p.onMessage(this, message);
 		}
 	}
