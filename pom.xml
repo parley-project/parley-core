@@ -125,6 +125,22 @@
 						</manifestEntries>
 					</archive>
 				</configuration>
+				<executions>
+					<!-- HubConformanceTest, what every hub must do, as parley-core-<version>-tests.jar so that
+					     hubs in other modules (parley-net's) run the same tests:
+					     <type>test-jar</type><scope>test</scope>. Only the hub tests are in it. -->
+					<execution>
+						<id>hub-tests</id>
+						<goals>
+							<goal>test-jar</goal>
+						</goals>
+						<configuration>
+							<includes>
+								<include>us/bringardner/parley/core/hub/**</include>
+							</includes>
+						</configuration>
+					</execution>
+				</executions>
 			</plugin>
 			<!-- Code coverage: 'mvn verify' writes the report to target/site/jacoco/index.html.
 			     If an argLine is ever configured for surefire, write it as <argLine>@{argLine} ...</argLine>
