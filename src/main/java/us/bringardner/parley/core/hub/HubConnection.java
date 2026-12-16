@@ -99,16 +99,11 @@ public interface HubConnection extends Closeable {
 
 	boolean isCompressed();
 
-	/** @param bytesPerSecond the most to read each second, or 0 for no limit */
-	void setInputThrottle(long bytesPerSecond);
-
-	long getInputThrottle();
-
 	/**
 	 * Slow a peer that sends messages faster than the protocol allows, without losing one (IRC's flood control, RFC 2813
 	 * section 5.8, is the model): each message handed to {@link HubProcessor#onMessage} moves a timer on by the penalty, and
 	 * while the timer is more than the limit ahead of now the next message waits, and no event but the timers' and the
-	 * close is delivered meanwhile. It counts messages, not bytes ({@link #setInputThrottle(long)} counts bytes). A call
+	 * close is delivered meanwhile. It counts messages, not bytes. A call
 	 * replaces the throttle, and a message that is waiting is judged again by the new one.
 	 *
 	 * @param penaltyMillis how far each message moves the timer on; 0 or less turns the throttle off

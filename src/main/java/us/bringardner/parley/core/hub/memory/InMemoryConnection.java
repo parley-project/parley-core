@@ -28,7 +28,6 @@ class InMemoryConnection extends AbstractHubConnection {
 	private HubTlsRole role;
 	private String tlsProtocol;
 	private String tlsCipher;
-	private long throttle;
 
 	InMemoryConnection(InMemoryHub hub, InMemoryListener listener, HubDirection direction, String localHost,
 			int localPort, String remoteHost, int remotePort) {
@@ -178,23 +177,6 @@ class InMemoryConnection extends AbstractHubConnection {
 	public boolean isCompressed() {
 		synchronized (tlsLock) {
 			return compressed;
-		}
-	}
-
-	@Override
-	public void setInputThrottle(long bytesPerSecond) {
-		if (bytesPerSecond < 0) {
-			throw new IllegalArgumentException("bytesPerSecond: " + bytesPerSecond);
-		}
-		synchronized (tlsLock) {
-			throttle = bytesPerSecond;
-		}
-	}
-
-	@Override
-	public long getInputThrottle() {
-		synchronized (tlsLock) {
-			return throttle;
 		}
 	}
 

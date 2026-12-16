@@ -813,8 +813,6 @@ public abstract class HubConformanceTest {
 		assertFalse(c.isCompressed());
 		c.startCompression();
 		assertTrue(c.isCompressed());
-		c.setInputThrottle(1000);
-		assertEquals(1000, c.getInputThrottle());
 		assertNull(c.getAttribute("session"));
 		c.setAttribute("session", "s1");
 		assertEquals("s1", c.getAttribute("session"));
