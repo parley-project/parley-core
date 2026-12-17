@@ -26,6 +26,13 @@ public interface HubProcessor {
 	default void onDeadline(HubConnection connection) {
 	}
 
+	/**
+	 * The owner's login time limit passed with nobody logged in: the processor may say goodbye. The owner closes the
+	 * connection (after what was written is sent) once this returns.
+	 */
+	default void onLoginTimeLimit(HubConnection connection) {
+	}
+
 	/** The owner's session handling saw too many failed logins; the hub only delivers the event. */
 	default void onTooManyLoginFailures(HubConnection connection) {
 	}

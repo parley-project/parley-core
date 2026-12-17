@@ -51,6 +51,14 @@ public interface HubConnection extends Closeable {
 	/** @return the TLS role while secure, otherwise null */
 	HubTlsRole getTlsRole();
 
+	/**
+	 * @return the host name the client asked for in the TLS handshake (SNI), lower case, or null if the connection is not
+	 * secure, is not the server side, or the client sent none. A hub that can't tell says null.
+	 */
+	default String getTlsServerName() {
+		return null;
+	}
+
 	/** @return the peer's certificates, or null if not secure or the peer sent none */
 	Certificate[] getPeerCertificates();
 
