@@ -582,7 +582,38 @@ public class SecureBaseObject extends BaseObject {
 	}
 
 	/**
-	 * Read the key store the settings name (a class path resource or a local file), without caching it.
+	 * Open the key store the settings name. This is the hook for a subclass that keeps key stores somewhere else (a
+	 * file system other than the local disk): override it to open a name it recognises and let this method open the rest.
+	 * <p>
+	 * Here the name is a class path resource, else a file on the local disk.
+	 *
+	 * @param name the {@value #PROPERTY_KEY_STORE_NAME} setting
+	 * @return the key store's bytes; the caller closes it
+	 * @throws IOException if it can't be opened
+	 * @throws IllegalStateException if there is no such file
+	 */
+	protected InputStream openKeyStore(String name) throws IOException {
+		/*
+		 * If you run a bug detector this will show up as a bug...
+		 * Calling this.getClass().getResource(...) could give results other than expected if this class is extended by a class in another package
+		 * In this case we want that behavior.  It allows a property file to be replaced or overwritten by the extending class. 
+		 */
+		//  See if it's available as a resource
+		InputStream resource = getClass().getResourceAsStream(name);
+		if( resource == null ) {
+			File f = new File(name);
+
+			if( f.exists() == false) {
+				throw new IllegalStateException("KeyStore file not found ("+f+")");
+			}
+
+			resource = new FileInputStream(f);			
+		}
+		return resource;
+	}
+
+	/**
+	 * Read the key store the settings name (see {@link #openKeyStore(String)}), without caching it.
 	 * 
 	 * @param passphrase used to load the KeyStore
 	 * @return a new KeyStore
@@ -597,22 +628,7 @@ public class SecureBaseObject extends BaseObject {
 			throw new IllegalStateException("Keystore file location is not defined.  Set the '"+PROPERTY_KEY_STORE_NAME+"' property.");
 		}
 
-		/*
-		 * If you run a bug detector this will show up as a bug...
-		 * Calling this.getClass().getResource(...) could give results other than expected if this class is extended by a class in another package
-		 * In this case we want that behavior.  It allows a property file to be replaced or overwritten by the extending class. 
-		 */
-		//  See if it's available as a resource
-		InputStream resource = getClass().getResourceAsStream(keyStoreFileName);
-		if( resource == null ) {
-			File f = new File(keyStoreFileName);
-
-			if( f.exists() == false) {
-				throw new IllegalStateException("KeyStore file not found ("+f+")");
-			}
-
-			resource = new FileInputStream(f);			
-		}
+		InputStream resource = openKeyStore(keyStoreFileName);
 
 		//  try-with-resources so the stream is closed even if load fails (bad password, corrupt file)
 		try(InputStream in = resource) {
