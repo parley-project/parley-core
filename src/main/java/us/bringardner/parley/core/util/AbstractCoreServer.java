@@ -21,6 +21,7 @@ import javax.net.ssl.SSLServerSocket;
 
 import us.bringardner.parley.core.BaseThread;
 import us.bringardner.parley.core.setting.SettingDescriptor;
+import us.bringardner.parley.core.setting.SettingSections;
 import us.bringardner.parley.core.setting.SettingProblem;
 import us.bringardner.parley.core.setting.SettingType;
 
@@ -644,6 +645,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 	public List<SettingDescriptor> getSettingDescriptors() {
 		List<SettingDescriptor> ret = new ArrayList<>();
 		ret.add(SettingDescriptor.builder(PROPERTY_PORT, SettingType.WHOLE_NUMBER)
+				.section(SettingSections.PORTS)
 				.label("Port")
 				.description("The port the server listens on. 0 lets the system pick one.")
 				.defaultValue(String.valueOf(defaultPort))
@@ -653,12 +655,14 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(getPort()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_BIND_ADDRESS, SettingType.TEXT)
+				.section(SettingSections.PORTS)
 				.label("Bind address")
 				.description("The local address the server listens on, as a host name or IP address. Empty means all of the machine's addresses.")
 				.setter(value -> setBindAddr(toAddress(value)))
 				.getter(() -> getBindAddr() == null ? null : getBindAddr().getHostAddress())
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_REQUIRE_TLS, SettingType.TRUE_FALSE)
+				.section(SettingSections.TLS)
 				.label("Require TLS")
 				.description("Refuse logins on a connection that is not using TLS, so a password is never sent in the clear. The server needs a key store for clients to be able to use TLS.")
 				.defaultValue("false")
@@ -666,12 +670,14 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(isRequireTls()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_ALLOWED_CLIENTS, SettingType.TEXT)
+				.section(SettingSections.CONNECTIONS)
 				.label("Allowed clients")
 				.description("The client addresses and networks that may connect, separated by spaces, such as 127.0.0.1 10.0.0.0/8 ::1. Empty means everyone.")
 				.setter(value -> setAllowedClients(value))
 				.getter(() -> getAllowedClients().toString())
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_LOGIN_TIME_LIMIT, SettingType.TIME_SPAN)
+				.section(SettingSections.LOGINS)
 				.label("Login time limit")
 				.description("The most time a connection may take to log in before it is closed. 0 means no limit.")
 				.defaultValue(Durations.format(DEFAULT_LOGIN_TIME_LIMIT))
@@ -680,6 +686,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> Durations.format(getLoginTimeLimit()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_SOCKET_TIMEOUT, SettingType.TIME_SPAN)
+				.section(SettingSections.TIMEOUTS)
 				.label("Read timeout")
 				.description("The most time a read on a connection may wait for data before the connection is closed. 0 means no limit.")
 				.defaultValue(Durations.format(DEFAULT_SOCKET_TIMEOUT))
@@ -688,6 +695,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> Durations.format(getSocketTimeout()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_WRITE_TIMEOUT, SettingType.TIME_SPAN)
+				.section(SettingSections.TIMEOUTS)
 				.label("Write timeout")
 				.description("The most time a write to a connection may make no progress (the client is not reading) before the connection is closed. 0 means no limit.")
 				.defaultValue(Durations.format(DEFAULT_WRITE_TIMEOUT))
@@ -696,6 +704,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> Durations.format(getWriteTimeout()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_LOGIN_FAILURE_DELAY, SettingType.TIME_SPAN)
+				.section(SettingSections.LOGINS)
 				.label("Login failure delay")
 				.description("How long to wait before answering a failed login, which slows down password guessing.")
 				.defaultValue(Durations.format(DEFAULT_LOGIN_FAILURE_DELAY))
@@ -705,6 +714,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> Durations.format(getLoginFailureDelay()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_ACCEPT_TIMEOUT, SettingType.TIME_SPAN)
+				.section(SettingSections.PORTS)
 				.label("Accept timeout")
 				.description("How long the server waits for a new connection before it checks whether it should stop.")
 				.defaultValue(Durations.format(DEFAULT_ACCEPT_TIMEOUT))
@@ -714,6 +724,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> Durations.format(getAcceptTimeout()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_KEEP_ALIVE, SettingType.TRUE_FALSE)
+				.section(SettingSections.SOCKETS)
 				.label("Keep alive")
 				.description("Have the system probe idle connections, so a client that has disappeared is noticed.")
 				.defaultValue("false")
@@ -722,6 +733,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(isKeepAlive()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_IS_SO_LINGER, SettingType.TRUE_FALSE)
+				.section(SettingSections.SOCKETS)
 				.label("Linger on close")
 				.description("Make closing a connection wait, up to the linger time, for unsent data to be sent.")
 				.defaultValue("false")
@@ -730,6 +742,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(isSoLinger()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_SO_LINGER, SettingType.TIME_SPAN)
+				.section(SettingSections.SOCKETS)
 				.label("Linger time")
 				.description("How long closing a connection may wait for unsent data when linger on close is on. A number alone is seconds; 10s and 1m also work. Part of a second counts as a second.")
 				.defaultValue(String.valueOf(DEFAULT_SO_LINGER))
@@ -741,6 +754,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(getLingerTime()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_REUSE_ADDRESS, SettingType.TRUE_FALSE)
+				.section(SettingSections.PORTS)
 				.label("Reuse address")
 				.description("Let the server bind its port again right after it stopped.")
 				.defaultValue("true")
@@ -749,6 +763,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(isReuseAddress()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_TCP_NO_DELAY, SettingType.TRUE_FALSE)
+				.section(SettingSections.SOCKETS)
 				.label("TCP no delay")
 				.description("Send small packets at once instead of waiting to fill them.")
 				.defaultValue("true")
@@ -757,6 +772,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(isTcpNoDelay()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_BACKLOG, SettingType.WHOLE_NUMBER)
+				.section(SettingSections.PORTS)
 				.label("Listen backlog")
 				.description("How many connections may wait to be accepted. 0 uses the system's default.")
 				.defaultValue(String.valueOf(DEFAULT_BACKLOG))
@@ -766,6 +782,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(getBacklog()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_MAX_CONNECTIONS, SettingType.WHOLE_NUMBER)
+				.section(SettingSections.CONNECTIONS)
 				.label("Most connections")
 				.description("The most connections open at once on this server. A group of servers that shares the value gives each server that many, not that many between them. 0 means no limit.")
 				.defaultValue(String.valueOf(getDefaultMaxConnections()))
@@ -774,6 +791,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(getMaxConnections()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_MAX_CONNECTIONS_PER_CLIENT, SettingType.WHOLE_NUMBER)
+				.section(SettingSections.CONNECTIONS)
 				.label("Most connections per client")
 				.description("The most connections open at once from one client address. 0 means no limit.")
 				.defaultValue(String.valueOf(DEFAULT_MAX_CONNECTIONS_PER_CLIENT))
@@ -782,6 +800,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.getter(() -> String.valueOf(getMaxConnectionsPerClient()))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_MAX_LOGIN_ATTEMPTS, SettingType.WHOLE_NUMBER)
+				.section(SettingSections.LOGINS)
 				.label("Most login attempts")
 				.description("How many times a client may fail to log in before the connection is closed.")
 				.defaultValue(String.valueOf(getDefaultMaxLoginAttempts()))

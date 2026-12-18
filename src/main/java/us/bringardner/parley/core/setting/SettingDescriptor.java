@@ -55,6 +55,7 @@ public class SettingDescriptor {
 	private final boolean required;
 	private final boolean advanced;
 	private final boolean sharable;
+	private final String section;
 	private final List<String> allowed;
 	private final Long min;
 	private final TimeUnit unit;
@@ -71,6 +72,7 @@ public class SettingDescriptor {
 		this.defaultValue = b.defaultValue;
 		this.required = b.required;
 		this.advanced = b.advanced;
+		this.section = b.section == null ? "" : b.section.trim();
 		this.sharable = b.sharable;
 		this.allowed = Collections.unmodifiableList(new ArrayList<>(b.allowed));
 		this.min = b.min;
@@ -131,6 +133,14 @@ public class SettingDescriptor {
 	 */
 	public boolean isSharable() {
 		return sharable;
+	}
+
+	/**
+	 * @return the name of the group of settings this one belongs to, such as {@link SettingSections#TLS}, which a screen shows as a heading
+	 *         over the settings that share it; empty for a setting that is in no group. A setting of a record has none.
+	 */
+	public String getSection() {
+		return section;
 	}
 
 	/** @return the words a {@link SettingType#CHOICE} may be, empty for any other type */
@@ -303,6 +313,7 @@ public class SettingDescriptor {
 		private boolean required;
 		private boolean advanced;
 		private boolean sharable = true;
+		private String section = "";
 		private final List<String> allowed = new ArrayList<>();
 		private Long min;
 		private TimeUnit unit = TimeUnit.MILLISECONDS;
@@ -344,6 +355,15 @@ public class SettingDescriptor {
 
 		public Builder advanced(boolean advanced) {
 			this.advanced = advanced;
+			return this;
+		}
+
+		/**
+		 * The group of settings this one belongs to, shown as a heading over those that share the name (see
+		 * {@link SettingSections} for the names the servers share). Empty, the default, is no group.
+		 */
+		public Builder section(String section) {
+			this.section = section;
 			return this;
 		}
 

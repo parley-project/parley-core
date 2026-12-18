@@ -17,6 +17,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import us.bringardner.parley.core.setting.SettingDescriptor;
+import us.bringardner.parley.core.setting.SettingSections;
 import us.bringardner.parley.core.setting.SettingProblem;
 import us.bringardner.parley.core.setting.SettingType;
 import us.bringardner.parley.core.util.AbstractCoreServer;
@@ -319,5 +320,44 @@ public class TestSettingDescriptors {
 			}
 		}
 		assertEquals(List.of(AbstractCoreServer.PROPERTY_PORT), own);
+	}
+
+	@Test
+	void aSettingBelongsToNoGroupUnlessItsServerSaysSo() {
+		assertEquals("", SettingDescriptor.builder("x", SettingType.TEXT).build().getSection());
+		assertEquals("", SettingDescriptor.builder("x", SettingType.TEXT).section(null).build().getSection());
+		assertEquals("TLS", SettingDescriptor.builder("x", SettingType.TEXT).section(" TLS ").build().getSection());
+	}
+
+	@Test
+	void everySettingOfTheCoreServersIsInAGroupTheServersShare() {
+		List<String> shared = List.of(SettingSections.PORTS, SettingSections.TLS, SettingSections.CONNECTIONS,
+				SettingSections.LOGINS, SettingSections.TIMEOUTS, SettingSections.SOCKETS, SettingSections.STORAGE);
+		java.util.Set<String> core = new java.util.HashSet<>();
+		for (java.lang.reflect.Field f : AbstractCoreServer.class.getFields()) {
+			if (f.getName().startsWith("PROPERTY_") && f.getType() == String.class) {
+				try {
+					core.add((String) f.get(null));
+				} catch (IllegalAccessException e) {
+					throw new IllegalStateException(e);
+				}
+			}
+		}
+		int grouped = 0;
+		for (SettingDescriptor d : new OneLevelUp().getSettingDescriptors()) {
+			// the test server's own settings (greeting, mode, root ...) are in no group; a setting of AbstractCoreServer is
+			if (core.contains(d.getKey())) {
+				assertTrue(shared.contains(d.getSection()), d.getKey() + " is in " + d.getSection());
+				grouped++;
+			}
+		}
+		assertTrue(grouped >= 15, "the core settings were found: " + grouped);
+		java.util.Map<String, String> bySetting = new java.util.HashMap<>();
+		for (SettingDescriptor d : new OneLevelUp().getSettingDescriptors()) {
+			bySetting.put(d.getKey(), d.getSection());
+		}
+		assertEquals(SettingSections.PORTS, bySetting.get(AbstractCoreServer.PROPERTY_PORT));
+		assertEquals(SettingSections.TLS, bySetting.get(AbstractCoreServer.PROPERTY_REQUIRE_TLS));
+		assertEquals(SettingSections.LOGINS, bySetting.get(AbstractCoreServer.PROPERTY_MAX_LOGIN_ATTEMPTS));
 	}
 }
