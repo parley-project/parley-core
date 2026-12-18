@@ -2,14 +2,10 @@ package us.bringardner.parley.core.test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.File;
 import java.math.BigInteger;
-import java.nio.file.Files;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.InvalidKeyException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -20,11 +16,9 @@ import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECParameterSpec;
 import java.security.spec.ECPoint;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import us.bringardner.parley.core.util.Ec;
-import us.bringardner.parley.core.util.PrivateKeys;
 
 public class TestEc {
 
@@ -32,6 +26,12 @@ public class TestEc {
 		KeyPairGenerator g = KeyPairGenerator.getInstance("EC");
 		g.initialize(new ECGenParameterSpec(curve));
 		return g.generateKeyPair();
+	}
+
+	private static ECParameterSpec curve(String name) throws Exception {
+		java.security.AlgorithmParameters p = java.security.AlgorithmParameters.getInstance("EC");
+		p.init(new ECGenParameterSpec(name));
+		return p.getParameterSpec(ECParameterSpec.class);
 	}
 
 	@Test
@@ -50,7 +50,7 @@ public class TestEc {
 
 	@Test
 	public void badPointsAreRefused() throws Exception {
-		ECParameterSpec params = PrivateKeys.curve("secp256r1");
+		ECParameterSpec params = curve("secp256r1");
 		assertThrows(InvalidKeyException.class, () -> Ec.decodePoint(new byte[65], params), "no 0x04");
 		assertThrows(InvalidKeyException.class, () -> Ec.decodePoint(new byte[3], params));
 		assertThrows(InvalidKeyException.class, () -> Ec.decodePoint(null, params));
@@ -125,25 +125,5 @@ public class TestEc {
 		assertArrayEquals(new byte[] {(byte)0xff}, Ec.unsigned(BigInteger.valueOf(255), 1), "sign byte dropped");
 		assertThrows(IllegalArgumentException.class, () -> Ec.unsigned(BigInteger.valueOf(256), 1));
 		assertThrows(IllegalArgumentException.class, () -> Ec.unsigned(BigInteger.ONE.negate(), 1));
-	}
-
-	@Test
-	public void exposureOfAPrivateKeyFile() throws Exception {
-		File f = File.createTempFile("key", ".private");
-		try {
-			try {
-				Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString("rw-------"));
-			} catch(UnsupportedOperationException ex) {
-				Assumptions.assumeTrue(false, "no POSIX permissions");
-			}
-			assertNull(PrivateKeys.exposure(f));
-			Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString("rw-r-----"));
-			assertEquals("readable by its group", PrivateKeys.exposure(f));
-			Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString("rw-r--r--"));
-			assertEquals("readable by everyone", PrivateKeys.exposure(f));
-			assertNull(PrivateKeys.exposure(new File(f.getPath()+".missing")));
-		} finally {
-			f.delete();
-		}
 	}
 }

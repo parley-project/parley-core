@@ -5,7 +5,7 @@ import java.math.BigInteger;
 import java.util.Arrays;
 
 /**
- * A minimal DER reader, enough for the private key formats (PKCS#1, PKCS#8, SEC1, PBES2) that {@link PrivateKeys} reads.
+ * A minimal DER reader, enough for the private key formats (PKCS#1, PKCS#8, SEC1, PBES2) that PrivateKeys (in parley-net) reads.
  * Reads one element at a time; constructed elements return a reader for their contents.
  *
  * <PRE>
