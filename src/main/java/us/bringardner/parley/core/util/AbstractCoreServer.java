@@ -648,6 +648,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.description("The port the server listens on. 0 lets the system pick one.")
 				.defaultValue(String.valueOf(defaultPort))
 				.min(0).max(65535)
+				.sharable(false)
 				.setter(value -> setPort(Integer.parseInt(value)))
 				.getter(() -> String.valueOf(getPort()))
 				.build());

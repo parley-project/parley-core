@@ -301,4 +301,23 @@ public class TestSettingDescriptors {
 		s.applySettings(values);
 		assertTrue(s.isRequireTls());
 	}
+
+	@Test
+	void aSettingIsSharableUnlessItsServerSaysItHoldsOneValueForEachServer() {
+		SettingDescriptor shared = SettingDescriptor.builder("backlog", SettingType.WHOLE_NUMBER).build();
+		SettingDescriptor own = SettingDescriptor.builder("port", SettingType.WHOLE_NUMBER).sharable(false).build();
+		assertTrue(shared.isSharable(), "true is the default");
+		assertFalse(own.isSharable());
+	}
+
+	@Test
+	void ofTheCoreServersSettingsOnlyThePortIsOneValueForEachServer() {
+		List<String> own = new ArrayList<>();
+		for (SettingDescriptor d : new OneLevelUp().getSettingDescriptors()) {
+			if (!d.isSharable()) {
+				own.add(d.getKey());
+			}
+		}
+		assertEquals(List.of(AbstractCoreServer.PROPERTY_PORT), own);
+	}
 }

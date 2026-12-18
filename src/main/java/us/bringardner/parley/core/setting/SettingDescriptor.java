@@ -54,6 +54,7 @@ public class SettingDescriptor {
 	private final String defaultValue;
 	private final boolean required;
 	private final boolean advanced;
+	private final boolean sharable;
 	private final List<String> allowed;
 	private final Long min;
 	private final TimeUnit unit;
@@ -70,6 +71,7 @@ public class SettingDescriptor {
 		this.defaultValue = b.defaultValue;
 		this.required = b.required;
 		this.advanced = b.advanced;
+		this.sharable = b.sharable;
 		this.allowed = Collections.unmodifiableList(new ArrayList<>(b.allowed));
 		this.min = b.min;
 		this.unit = b.unit;
@@ -121,6 +123,14 @@ public class SettingDescriptor {
 	/** @return true for a setting most people never change, which a screen may hide behind "show more" */
 	public boolean isAdvanced() {
 		return advanced;
+	}
+
+	/**
+	 * @return false for a setting that holds one value for each server, such as a port or the name a server gives itself: an
+	 *         application that offers several servers one shared value for a setting leaves it out. True unless the server says otherwise.
+	 */
+	public boolean isSharable() {
+		return sharable;
 	}
 
 	/** @return the words a {@link SettingType#CHOICE} may be, empty for any other type */
@@ -292,6 +302,7 @@ public class SettingDescriptor {
 		private String defaultValue;
 		private boolean required;
 		private boolean advanced;
+		private boolean sharable = true;
 		private final List<String> allowed = new ArrayList<>();
 		private Long min;
 		private TimeUnit unit = TimeUnit.MILLISECONDS;
@@ -333,6 +344,12 @@ public class SettingDescriptor {
 
 		public Builder advanced(boolean advanced) {
 			this.advanced = advanced;
+			return this;
+		}
+
+		/** false when the setting holds one value for each server (see {@link SettingDescriptor#isSharable()}); true is the default */
+		public Builder sharable(boolean sharable) {
+			this.sharable = sharable;
 			return this;
 		}
 
