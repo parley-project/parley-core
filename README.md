@@ -72,7 +72,7 @@ public class Mailer extends BaseObject {
 | | `TlsSockets` | STARTTLS (TLS on a connected socket), SNI and host name checks for `SSLSocket` and `SSLEngine`. |
 | | `TrustAllCertificates` | A trust manager that accepts every certificate, for tests and opportunistic TLS. |
 | | `AddressMatcher` | A list of IP addresses and CIDR networks, for allow lists. Never does a DNS lookup. |
-| | `PrivateKeys`, `Pem`, `Der` | Load RSA and EC private keys from PEM files and key stores. |
+| | `Pem`, `Der` | PEM and DER readers for private keys (parley-net's `PrivateKeys` is built on them). |
 | | `Hex` | Hex encoding and decoding. |
 | | `Base32Hex` | Base32 with the extended hex alphabet (RFC 4648), as DNSSEC NSEC3 uses it. |
 | | `Ec` | Elliptic curve helpers: point encoding and checks, and ECDSA signatures between DER and raw (r, s) / r‖s form. |
@@ -479,12 +479,7 @@ All in `us.bringardner.parley.core.util`.
   where the peer needs to be authenticated.
 - **`AddressMatcher`**: `AddressMatcher.parse("10.0.0.0/8, 192.168.1.5, ::1")` then `matches(inetAddress)`.
   Only address literals are accepted, never a host name.
-- **`PrivateKeys`**: `PrivateKeys.load(file, passphrase)` reads RSA and EC (P-256, P-384, P-521) keys
-  from PKCS#8 and traditional PEM files, encrypted or not, and from PKCS12 and JKS key stores.
-  `Pem` and `Der` are the readers it is built on. `PrivateKeys.writePrivateFile(file, text)` creates a
-  new file only its owner can read (POSIX `rw-------`; on Windows the ACL is cut down to the owner),
-  and `PrivateKeys.exposure(file)` says if an existing key file can be read by its group or everyone
-  (`null` when it is private), so a server can warn before using it.
+- **`Pem` and `Der`**: the readers that parley-net's `PrivateKeys` loads RSA and EC (P-256, P-384, P-521) private keys with. `PrivateKeys` is in parley-net because it reads and writes key files through a `FileSource`, which parley-core doesn't have.
 - **`Ec`**: `encodePoint` / `decodePoint` (with an on-curve check), `signatureToDer` and
   `signatureFromDer` to convert ECDSA signatures between Java's DER form and the raw r‖s form that
   DNSSEC, JOSE and SSH use.
