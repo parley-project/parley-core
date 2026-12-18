@@ -767,7 +767,7 @@ public abstract class AbstractCoreServer extends BaseThread  {
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_MAX_CONNECTIONS, SettingType.WHOLE_NUMBER)
 				.label("Most connections")
-				.description("The most connections open at once. 0 means no limit.")
+				.description("The most connections open at once on this server. A group of servers that shares the value gives each server that many, not that many between them. 0 means no limit.")
 				.defaultValue(String.valueOf(getDefaultMaxConnections()))
 				.min(0)
 				.setter(value -> setMaxConnections(Integer.parseInt(value)))
