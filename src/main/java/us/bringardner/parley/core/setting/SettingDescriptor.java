@@ -55,6 +55,7 @@ public class SettingDescriptor {
 	private final boolean required;
 	private final boolean advanced;
 	private final boolean sharable;
+	private final boolean restartNeeded;
 	private final String section;
 	private final List<String> allowed;
 	private final Long min;
@@ -74,6 +75,7 @@ public class SettingDescriptor {
 		this.advanced = b.advanced;
 		this.section = b.section == null ? "" : b.section.trim();
 		this.sharable = b.sharable;
+		this.restartNeeded = b.restartNeeded;
 		this.allowed = Collections.unmodifiableList(new ArrayList<>(b.allowed));
 		this.min = b.min;
 		this.unit = b.unit;
@@ -115,6 +117,7 @@ public class SettingDescriptor {
 		b.required = required;
 		b.advanced = advanced;
 		b.sharable = sharable;
+		b.restartNeeded = restartNeeded;
 		b.section = section;
 		b.allowed.addAll(allowed);
 		b.min = min;
@@ -162,6 +165,14 @@ public class SettingDescriptor {
 	 */
 	public boolean isSharable() {
 		return sharable;
+	}
+
+	/**
+	 * @return true for a setting that takes effect only when the object is restarted: a new value is accepted and kept, and the object
+	 *         goes on with the old one until then. False, the default, for a setting that takes effect at once while the object runs.
+	 */
+	public boolean isRestartNeeded() {
+		return restartNeeded;
 	}
 
 	/**
@@ -342,6 +353,7 @@ public class SettingDescriptor {
 		private boolean required;
 		private boolean advanced;
 		private boolean sharable = true;
+		private boolean restartNeeded;
 		private String section = "";
 		private final List<String> allowed = new ArrayList<>();
 		private Long min;
@@ -399,6 +411,12 @@ public class SettingDescriptor {
 		/** false when the setting holds one value for each server (see {@link SettingDescriptor#isSharable()}); true is the default */
 		public Builder sharable(boolean sharable) {
 			this.sharable = sharable;
+			return this;
+		}
+
+		/** true when a new value takes effect only after the object is restarted (see {@link SettingDescriptor#isRestartNeeded()}); false is the default */
+		public Builder restartNeeded(boolean restartNeeded) {
+			this.restartNeeded = restartNeeded;
 			return this;
 		}
 

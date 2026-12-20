@@ -393,4 +393,15 @@ public class TestSettingDescriptors {
 		assertEquals("25", d.currentValue());
 		assertThrows(IllegalArgumentException.class, () -> d.withKey(" "));
 	}
+
+	@Test
+	public void restartNeededIsFalseUnlessTheSettingSaysSo() {
+		SettingDescriptor plain = SettingDescriptor.builder("backlog", SettingType.WHOLE_NUMBER).build();
+		assertFalse(plain.isRestartNeeded());
+
+		SettingDescriptor port = SettingDescriptor.builder("port", SettingType.WHOLE_NUMBER).restartNeeded(true).build();
+		assertTrue(port.isRestartNeeded());
+		assertTrue(port.withKey("listener.main.port").isRestartNeeded(), "a renamed setting still needs a restart");
+		assertFalse(plain.withKey("listener.main.backlog").isRestartNeeded());
+	}
 }

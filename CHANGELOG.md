@@ -2,6 +2,10 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-20: a setting that needs a restart)
+
+- **`SettingDescriptor.isRestartNeeded()`** (`Builder.restartNeeded(boolean)`, false by default) says that a new value takes effect only when the object is restarted: the value is accepted and kept, and the object goes on with the old one until then. `withKey` keeps it.
+
 ### Added (2026-12-20: a descriptor under another name)
 
 - **`SettingDescriptor.withKey(String)`** returns the same setting under another name. An object that lists the settings of the objects inside it (a server and its listeners) uses it to put the part's name in the key; the setter and getter still reach the part, so applying a value changes it.
