@@ -97,6 +97,35 @@ public class SettingDescriptor {
 		return key;
 	}
 
+	/**
+	 * Gives the same setting under another name, for an object that lists the settings of the objects inside it: a server lists a
+	 * listener's {@code backlog} as {@code listener.main.backlog}. Everything but the name is kept, and the setter and getter still
+	 * reach the object the descriptor came from, so applying a value changes that object.
+	 *
+	 * @param newKey the new name, without the prefix of the object that lists it
+	 * @return a new descriptor; this one is not changed
+	 * @throws IllegalArgumentException if the name is empty
+	 * @since 2.0.1
+	 */
+	public SettingDescriptor withKey(String newKey) {
+		Builder b = new Builder(newKey, type);
+		b.label = label;
+		b.description = description;
+		b.defaultValue = defaultValue;
+		b.required = required;
+		b.advanced = advanced;
+		b.sharable = sharable;
+		b.section = section;
+		b.allowed.addAll(allowed);
+		b.min = min;
+		b.unit = unit;
+		b.max = max;
+		b.fields.addAll(fields);
+		b.setter = setter;
+		b.getter = getter;
+		return new SettingDescriptor(b);
+	}
+
 	/** @return what kind of value the setting takes */
 	public SettingType getType() {
 		return type;

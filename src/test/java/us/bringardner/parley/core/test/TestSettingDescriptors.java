@@ -360,4 +360,37 @@ public class TestSettingDescriptors {
 		assertEquals(SettingSections.TLS, bySetting.get(AbstractCoreServer.PROPERTY_REQUIRE_TLS));
 		assertEquals(SettingSections.LOGINS, bySetting.get(AbstractCoreServer.PROPERTY_MAX_LOGIN_ATTEMPTS));
 	}
+
+	@Test
+	public void withKeyRenamesAThatStillReachesTheSameObject() {
+		String[] held = { "10" };
+		SettingDescriptor d = SettingDescriptor.builder("backlog", SettingType.WHOLE_NUMBER)
+				.section(SettingSections.TIMEOUTS)
+				.label("Waiting connections")
+				.description("How many may wait")
+				.defaultValue("10")
+				.min(0)
+				.advanced(true)
+				.setter(v -> held[0] = v)
+				.getter(() -> held[0])
+				.build();
+		SettingDescriptor renamed = d.withKey("listener.main.backlog");
+
+		assertEquals("backlog", d.getKey());
+		assertEquals("listener.main.backlog", renamed.getKey());
+		assertEquals(d.getType(), renamed.getType());
+		assertEquals(d.getLabel(), renamed.getLabel());
+		assertEquals(d.getDescription(), renamed.getDescription());
+		assertEquals(d.getDefaultValue(), renamed.getDefaultValue());
+		assertEquals(d.getSection(), renamed.getSection());
+		assertEquals(d.getMin(), renamed.getMin());
+		assertTrue(renamed.isAdvanced());
+		assertNotNull(renamed.check("-1"), "a rule of the original still holds");
+
+		renamed.apply("25");
+		assertEquals("25", held[0], "the original object was changed");
+		assertEquals("25", renamed.currentValue());
+		assertEquals("25", d.currentValue());
+		assertThrows(IllegalArgumentException.class, () -> d.withKey(" "));
+	}
 }

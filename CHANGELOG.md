@@ -2,6 +2,10 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-20: a descriptor under another name)
+
+- **`SettingDescriptor.withKey(String)`** returns the same setting under another name. An object that lists the settings of the objects inside it (a server and its listeners) uses it to put the part's name in the key; the setter and getter still reach the part, so applying a value changes it.
+
 ### Changed (2026-12-18: PrivateKeys moves to parley-net)
 
 - **`PrivateKeys` is no longer in parley-core**: it is `us.bringardner.parley.net.security.PrivateKeys` in parley-net, where it reads and writes key files through a `FileSource` (parley-core has none, and parley-files, which has it, depends on parley-core). `Pem`, `Der` and `Ec` stay here. Code that used `PrivateKeys` imports the new class and gives `load`, `writePrivateFile` and `exposure` a `FileSource` in place of a `File`.
