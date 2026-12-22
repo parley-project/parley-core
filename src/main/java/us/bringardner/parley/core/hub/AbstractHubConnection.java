@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
+import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -61,6 +62,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 	private boolean closeDelivered;
 	private boolean draining;
 	private boolean streamHeld;
+	private long readTimeout;
 	private boolean paused;
 	private boolean transportPaused;
 	private boolean deadlineDue;
@@ -506,6 +508,23 @@ public abstract class AbstractHubConnection implements HubConnection {
 	// ---- streams
 
 	@Override
+	public void setReadTimeout(long millis) {
+		if (millis < 0) {
+			throw new IllegalArgumentException("millis: " + millis);
+		}
+		synchronized (lock) {
+			readTimeout = millis;
+		}
+	}
+
+	@Override
+	public long getReadTimeout() {
+		synchronized (lock) {
+			return readTimeout;
+		}
+	}
+
+	@Override
 	public InputStream getInputStream() {
 		synchronized (lock) {
 			if (streamHeld) {
@@ -536,12 +555,17 @@ public abstract class AbstractHubConnection implements HubConnection {
 					if (len == 0) {
 						return 0;
 					}
+					long until = readTimeout > 0 ? System.currentTimeMillis() + readTimeout : 0;
 					while (start == end) {
 						if (closedLocal || inputEnded) {
 							return -1;
 						}
+						long wait = until == 0 ? 0 : until - System.currentTimeMillis();
+						if (until != 0 && wait <= 0) {
+							throw new SocketTimeoutException("Read timed out");
+						}
 						try {
-							lock.wait();
+							lock.wait(wait);
 						} catch (InterruptedException e) {
 							Thread.currentThread().interrupt();
 							throw new InterruptedIOException();

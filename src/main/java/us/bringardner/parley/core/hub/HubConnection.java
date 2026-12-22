@@ -169,6 +169,17 @@ public interface HubConnection extends Closeable {
 	 */
 	InputStream getInputStream();
 
+	/**
+	 * How long a read of the input stream waits for bytes before it throws {@link java.net.SocketTimeoutException}, as a
+	 * socket's read timeout does. The connection stays usable and the next read can carry on.
+	 *
+	 * @param millis the longest wait, 0 = wait as long as it takes (the default)
+	 */
+	void setReadTimeout(long millis);
+
+	/** @return the input stream's read timeout in milliseconds, 0 = none */
+	long getReadTimeout();
+
 	/** @return a stream that writes with {@link #write(byte[], int, int)}; closing it closes the connection's output side only by closing the connection */
 	OutputStream getOutputStream();
 }

@@ -2,6 +2,10 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-21: a read timeout on a hub connection's stream)
+
+- **`HubConnection.setReadTimeout(millis)`** (`getReadTimeout()`): a read of `getInputStream()` that waits this long throws `SocketTimeoutException`, as a socket's does; the stream carries on. 0, the default, waits as long as it takes. Whoever implements `HubConnection` other than through `AbstractHubConnection` adds the two methods.
+
 ### Added (2026-12-20: a setting that needs a restart)
 
 - **`SettingDescriptor.isRestartNeeded()`** (`Builder.restartNeeded(boolean)`, false by default) says that a new value takes effect only when the object is restarted: the value is accepted and kept, and the object goes on with the old one until then. `withKey` keeps it.

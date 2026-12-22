@@ -449,6 +449,28 @@ public abstract class HubConformanceTest {
 	}
 
 	@Test
+	void aReadOfTheStreamTimesOutAndTheStreamCarriesOn() throws Exception {
+		Hub hub = hub(null);
+		Recorders servers = new Recorders();
+		HubListener l = hub.listen(new HubListenerSettings(0).factory(servers));
+		HubConnection client = hub.connect(HOST, l.getPort(), false, new Recorders());
+		Recorder s = servers.next();
+		s.awaitConnected();
+		HubConnection server = s.connection.get();
+		assertEquals(0, server.getReadTimeout());
+		assertThrows(IllegalArgumentException.class, () -> server.setReadTimeout(-1));
+		try (InputStream in = server.getInputStream()) {
+			server.setReadTimeout(100);
+			long start = System.nanoTime();
+			assertThrows(java.net.SocketTimeoutException.class, in::read);
+			assertTrue(System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(80), "it waited");
+			assertTrue(server.isOpen());
+			client.write(bytes("x"));
+			assertEquals('x', in.read());
+		}
+	}
+
+	@Test
 	void readingTheStreamBlocksUntilBytesArriveAndEndsWhenThePeerCloses() throws Exception {
 		Hub hub = hub(null);
 		Recorders servers = new Recorders();
