@@ -2,6 +2,10 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-22: unread input, for a transport that starts TLS)
+
+- **`AbstractHubConnection.takeUnreadInput()`** (protected): takes the bytes that arrived and nothing has read, so a transport can give a TLS handshake that came early to TLS.
+
 ### Added (2026-12-21: a read timeout on a hub connection's stream)
 
 - **`HubConnection.setReadTimeout(millis)`** (`getReadTimeout()`): a read of `getInputStream()` that waits this long throws `SocketTimeoutException`, as a socket's does; the stream carries on. 0, the default, waits as long as it takes. Whoever implements `HubConnection` other than through `AbstractHubConnection` adds the two methods.

@@ -144,6 +144,22 @@ public abstract class AbstractHubConnection implements HubConnection {
 		signal();
 	}
 
+	/**
+	 * Take the bytes that arrived and nothing has read yet, leaving none. For a transport that starts TLS:
+	 * bytes that arrived after the exchange that asked for TLS can be the peer's first TLS records.
+	 *
+	 * @return the bytes, in the order they arrived; empty if there are none
+	 */
+	protected final byte[] takeUnreadInput() {
+		byte[] ret;
+		synchronized (lock) {
+			ret = Arrays.copyOfRange(buf, start, end);
+			start = end = 0;
+		}
+		checkFlow();
+		return ret;
+	}
+
 	/** Nothing more will arrive: the peer closed, or the transport did. */
 	protected final void inputEnded() {
 		synchronized (lock) {
