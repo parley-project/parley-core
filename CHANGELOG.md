@@ -2,6 +2,11 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Fixed (2026-12-22: a hub connection could stop reading for good)
+- `AbstractHubConnection` decided to pause or resume its transport under a lock but made the call outside it, so a reader
+  that emptied the buffer at the wrong moment could have its resume run before the pause it answered. The transport then
+  stayed paused and the connection hung, seen with large messages. The two calls are now made in the order decided.
+
 ### Added (2026-12-22: unread input, for a transport that starts TLS)
 
 - **`AbstractHubConnection.takeUnreadInput()`** (protected): takes the bytes that arrived and nothing has read, so a transport can give a TLS handshake that came early to TLS.

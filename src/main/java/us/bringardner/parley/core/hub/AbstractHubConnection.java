@@ -49,6 +49,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 	private final Map<String, Object> attributes = new ConcurrentHashMap<>();
 
 	private final Object lock = new Object();
+	private final Object flowLock = new Object();
 
 	// everything below is guarded by lock
 	private byte[] buf = new byte[256];
@@ -116,7 +117,6 @@ public abstract class AbstractHubConnection implements HubConnection {
 
 	/** Bytes arrived (TLS and compression removed). */
 	protected final void received(byte[] bytes) {
-		boolean stop = false;
 		synchronized (lock) {
 			if (closedLocal) {
 				return;
@@ -132,15 +132,9 @@ public abstract class AbstractHubConnection implements HubConnection {
 			System.arraycopy(bytes, 0, buf, end, bytes.length);
 			end += bytes.length;
 			lastActivity = lastIo = System.currentTimeMillis();
-			if (!transportPaused && end - start > MAX_BUFFERED) {
-				transportPaused = true;
-				stop = true;
-			}
 			lock.notifyAll();
 		}
-		if (stop) {
-			pauseTransport();
-		}
+		checkFlow();
 		signal();
 	}
 
@@ -641,15 +635,24 @@ public abstract class AbstractHubConnection implements HubConnection {
 
 	/** Let the transport read again once the buffer has gone down. */
 	private void checkFlow() {
-		boolean go = false;
-		synchronized (lock) {
-			if (transportPaused && end - start < MAX_BUFFERED / 2) {
-				transportPaused = false;
-				go = true;
+		synchronized (flowLock) {
+			boolean stop = false;
+			boolean go = false;
+			synchronized (lock) {
+				if (!transportPaused && end - start > MAX_BUFFERED) {
+					transportPaused = true;
+					stop = true;
+				} else if (transportPaused && end - start < MAX_BUFFERED / 2) {
+					transportPaused = false;
+					go = true;
+				}
 			}
-		}
-		if (go) {
-			resumeTransport();
+			if (stop) {
+				pauseTransport();
+			}
+			if (go) {
+				resumeTransport();
+			}
 		}
 	}
 
