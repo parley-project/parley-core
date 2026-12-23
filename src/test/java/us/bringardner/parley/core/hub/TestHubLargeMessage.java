@@ -3,8 +3,12 @@ package us.bringardner.parley.core.hub;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
@@ -61,6 +65,7 @@ public class TestHubLargeMessage {
 	private static final class Connection extends AbstractHubConnection {
 		boolean paused;
 		boolean closed;
+		byte[] sent;
 		final List<Object> messages = new ArrayList<>();
 		final List<Throwable> errors = new ArrayList<>();
 
@@ -104,6 +109,12 @@ public class TestHubLargeMessage {
 
 		@Override
 		protected void sendBytes(byte[] data, int offset, int length) {
+			sent = data.clone();
+		}
+
+		@Override
+		protected void sendOwnedBytes(byte[] data, int offset, int length) {
+			sent = data;
 		}
 
 		@Override
@@ -233,5 +244,20 @@ public class TestHubLargeMessage {
 		} finally {
 			c.close();
 		}
+	}
+
+	@Test
+	public void onlyWriteNoCopyGivesTheTransportTheCallersArray() throws Exception {
+		Connection c = new Connection((data, length) -> null);
+		byte[] data = body(100);
+		try {
+			c.write(data, 0, data.length);
+			assertNotSame(data, c.sent);
+			c.writeNoCopy(data, 0, data.length);
+			assertSame(data, c.sent);
+		} finally {
+			c.close();
+		}
+		assertThrows(IOException.class, () -> c.writeNoCopy(data, 0, data.length));
 	}
 }

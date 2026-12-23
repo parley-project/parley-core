@@ -2,6 +2,11 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-22: sending without a copy)
+- **`HubConnection.writeNoCopy(data, offset, length)`**: the array is handed over, so the connection can keep it until it
+  is sent instead of copying it. The caller must not touch it afterwards. `write` is unchanged and still safe to reuse.
+  A transport overrides `AbstractHubConnection.sendOwnedBytes` to skip its copy.
+
 ### Added (2026-12-22: a decoder says how long its messages can be)
 - **`HubDecoder.getMaxMessageSize()`** and **`getBytesNeeded()`**, both default methods. A connection stopped reading for
   good once more than 256 KB of an incomplete message had arrived. It now keeps up to the decoder's maximum (256 KB

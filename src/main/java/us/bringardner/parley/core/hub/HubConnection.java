@@ -84,6 +84,15 @@ public interface HubConnection extends Closeable {
 
 	void write(byte[] data, int offset, int length) throws IOException;
 
+	/**
+	 * Send bytes that the caller hands over: the connection may keep the array until they are sent instead of copying
+	 * them, so the caller must not change it, or use it again, after this call. For large data built to be sent once;
+	 * {@link #write(byte[], int, int)} is the safe call everywhere else.
+	 */
+	default void writeNoCopy(byte[] data, int offset, int length) throws IOException {
+		write(data, offset, length);
+	}
+
 	/** @return the bytes accepted by write that have not reached the peer yet */
 	long getPendingBytes();
 

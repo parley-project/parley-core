@@ -201,6 +201,14 @@ public abstract class AbstractHubConnection implements HubConnection {
 	/** Send bytes to the peer (TLS and compression added if they are on). Throw if that can't be done. */
 	protected abstract void sendBytes(byte[] data, int offset, int length) throws IOException;
 
+	/**
+	 * {@link #sendBytes} for an array that is now the connection's ({@link #writeNoCopy}): a transport that would copy
+	 * it to keep it doesn't have to. Default: {@link #sendBytes}.
+	 */
+	protected void sendOwnedBytes(byte[] data, int offset, int length) throws IOException {
+		sendBytes(data, offset, length);
+	}
+
 	/** Close the transport; called once, from {@link #close()}. The subclass later tells the peer's side whatever it needs to. */
 	protected abstract void closeTransport();
 
@@ -287,6 +295,17 @@ public abstract class AbstractHubConnection implements HubConnection {
 
 	@Override
 	public void write(byte[] data, int offset, int length) throws IOException {
+		beforeWrite(data, offset, length);
+		sendBytes(data, offset, length);
+	}
+
+	@Override
+	public void writeNoCopy(byte[] data, int offset, int length) throws IOException {
+		beforeWrite(data, offset, length);
+		sendOwnedBytes(data, offset, length);
+	}
+
+	private void beforeWrite(byte[] data, int offset, int length) throws IOException {
 		if (offset < 0 || length < 0 || offset > data.length - length) {
 			throw new IndexOutOfBoundsException("offset " + offset + " length " + length + " of " + data.length);
 		}
@@ -296,7 +315,6 @@ public abstract class AbstractHubConnection implements HubConnection {
 			}
 			lastActivity = lastIo = System.currentTimeMillis();
 		}
-		sendBytes(data, offset, length);
 	}
 
 	@Override
