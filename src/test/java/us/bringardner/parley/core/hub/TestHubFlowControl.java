@@ -1,11 +1,13 @@
 package us.bringardner.parley.core.hub;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.security.cert.Certificate;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -130,6 +132,39 @@ public class TestHubFlowControl {
 			assertNull(c.readerFailure.get());
 			assertTrue(c.resumed, "reading was resumed");
 			assertFalse(c.paused, "and stayed resumed: the buffer is empty");
+		} finally {
+			c.close();
+		}
+	}
+
+	/** As in a long upload: bytes keep arriving and the reader is never quite done with them */
+	@Test
+	@Timeout(30)
+	public void aBufferThatIsNeverEmptyStaysSmall() throws Exception {
+		SlowToPause c = new SlowToPause();
+		try (InputStream in = c.getInputStream()) {
+			int chunk = 16 * 1024;
+			int behind = 100;
+			int sent = 0;
+			int read = 0;
+			byte[] out = new byte[chunk];
+			for (int i = 0; i <= 2000; i++) {
+				byte[] b = new byte[i == 0 ? behind : chunk];
+				for (int j = 0; j < b.length; j++) {
+					b[j] = (byte) (sent++ % 251);
+				}
+				c.received(b);
+				if (i > 0) {
+					assertEquals(chunk, in.readNBytes(out, 0, chunk));
+					for (byte value : out) {
+						assertEquals((byte) (read++ % 251), value, "byte " + (read - 1));
+					}
+				}
+			}
+			Field buf = AbstractHubConnection.class.getDeclaredField("buf");
+			buf.setAccessible(true);
+			int size = ((byte[]) buf.get(c)).length;
+			assertTrue(size <= 4 * chunk, "the buffer is " + size + " bytes with " + (sent - read) + " waiting");
 		} finally {
 			c.close();
 		}

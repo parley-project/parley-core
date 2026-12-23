@@ -123,7 +123,9 @@ public abstract class AbstractHubConnection implements HubConnection {
 			}
 			if (buf.length - end < bytes.length) {
 				int used = end - start;
-				byte[] n = new byte[Math.max(buf.length * 2, used + bytes.length)];
+				// the room at the front is used again; grow only when it is mostly full, so bytes aren't moved for every read
+				byte[] n = used + bytes.length <= buf.length / 2 ? buf
+						: new byte[Math.max(buf.length * 2, used + bytes.length)];
 				System.arraycopy(buf, start, n, 0, used);
 				buf = n;
 				start = 0;

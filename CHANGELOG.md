@@ -2,6 +2,11 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Fixed (2026-12-22: a hub connection's input buffer kept growing)
+- `AbstractHubConnection` doubled its input buffer whenever new bytes reached its end, even with room at the front, so a
+  connection that always had a little unread (a long upload) used far more memory than what was waiting. The room is now
+  used again, and the buffer grows only when the waiting bytes need it.
+
 ### Fixed (2026-12-22: a hub connection could stop reading for good)
 - `AbstractHubConnection` decided to pause or resume its transport under a lock but made the call outside it, so a reader
   that emptied the buffer at the wrong moment could have its resume run before the pause it answered. The transport then
