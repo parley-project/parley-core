@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.Map;
@@ -80,6 +81,10 @@ public abstract class AbstractHubConnection implements HubConnection {
 	// the message throttle (null: none); a message it made wait is kept in heldMessage until its time comes
 	private MessageThrottle messageThrottle;
 	private boolean messageHeld;
+	// the decoder has part of a message: how many bytes it may hold while waiting for the rest, and how many it asked for
+	private boolean incomplete;
+	private int messageLimit;
+	private int needed;
 	private Object heldMessage;
 	private ScheduledFuture<?> throttleFuture;
 	private Throwable failure;
@@ -151,6 +156,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 		synchronized (lock) {
 			ret = Arrays.copyOfRange(buf, start, end);
 			start = end = 0;
+			forgetPartial();
 		}
 		checkFlow();
 		return ret;
@@ -492,6 +498,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 	public void setDecoder(HubDecoder decoder) {
 		synchronized (lock) {
 			this.decoder = decoder;
+			forgetPartial();
 		}
 		signal();
 	}
@@ -589,6 +596,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 					n = Math.min(len, end - start);
 					System.arraycopy(buf, start, b, off, n);
 					start += n;
+					forgetPartial();
 					if (start == end) {
 						start = end = 0;
 					}
@@ -641,10 +649,14 @@ public abstract class AbstractHubConnection implements HubConnection {
 			boolean stop = false;
 			boolean go = false;
 			synchronized (lock) {
-				if (!transportPaused && end - start > MAX_BUFFERED) {
+				int waiting = end - start;
+				// part of a message can't get smaller until the rest arrives, so it may be as long as a message can be
+				boolean wanted = incomplete && !streamHeld;
+				int limit = wanted ? messageLimit : MAX_BUFFERED;
+				if (!transportPaused && waiting > limit) {
 					transportPaused = true;
 					stop = true;
-				} else if (transportPaused && end - start < MAX_BUFFERED / 2) {
+				} else if (transportPaused && (waiting < MAX_BUFFERED / 2 || wanted && waiting < limit)) {
 					transportPaused = false;
 					go = true;
 				}
@@ -684,8 +696,12 @@ public abstract class AbstractHubConnection implements HubConnection {
 					event = next();
 					if (event == null) {
 						draining = false;
-						return;
 					}
+				}
+				if (event == null) {
+					// the decoder may just have found that it needs more than a paused transport would bring
+					checkFlow();
+					return;
 				}
 				try {
 					event.run();
@@ -766,12 +782,15 @@ public abstract class AbstractHubConnection implements HubConnection {
 			if (messageHeld) {
 				message = heldMessage;
 			} else {
-				if (end == start) {
+				if (end == start || needed > end - start && !inputEnded) {
 					return null;
 				}
 				HubFrame frame;
 				try {
 					frame = decode();
+					if (frame == null && !inputEnded) {
+						waitForRest();
+					}
 				} catch (RuntimeException e) {
 					start = end = 0;
 					return () -> {
@@ -813,6 +832,22 @@ public abstract class AbstractHubConnection implements HubConnection {
 		}
 	}
 
+	/** The decoder has only part of a message. Called with the lock held. */
+	private void waitForRest() {
+		incomplete = true;
+		messageLimit = Math.max(MAX_BUFFERED, decoder.getMaxMessageSize());
+		needed = decoder.getBytesNeeded();
+		if (needed > messageLimit || end - start >= messageLimit) {
+			throw new UncheckedIOException(
+					new IOException("A message is longer than the decoder's maximum of " + messageLimit + " bytes"));
+		}
+	}
+
+	private void forgetPartial() {
+		incomplete = false;
+		needed = 0;
+	}
+
 	private HubFrame decode() {
 		int length = end - start;
 		HubFrame frame;
@@ -826,6 +861,7 @@ public abstract class AbstractHubConnection implements HubConnection {
 			}
 		}
 		if (frame != null) {
+			forgetPartial();
 			start += frame.getConsumed();
 			if (start == end) {
 				start = end = 0;

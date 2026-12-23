@@ -2,6 +2,12 @@
 
 ## parley-core 2.0.0 (unreleased)
 
+### Added (2026-12-22: a decoder says how long its messages can be)
+- **`HubDecoder.getMaxMessageSize()`** and **`getBytesNeeded()`**, both default methods. A connection stopped reading for
+  good once more than 256 KB of an incomplete message had arrived. It now keeps up to the decoder's maximum (256 KB
+  unless the decoder says more), and a message longer than that is an error that closes the connection. A decoder that
+  knows how many bytes it needs isn't called again until they have arrived.
+
 ### Fixed (2026-12-22: a hub connection's input buffer kept growing)
 - `AbstractHubConnection` doubled its input buffer whenever new bytes reached its end, even with room at the front, so a
   connection that always had a little unread (a long upload) used far more memory than what was waiting. The room is now
