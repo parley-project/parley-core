@@ -26,6 +26,7 @@ import javax.net.ssl.SSLSocketFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Tag;
 
 import us.bringardner.parley.core.SecureBaseObject;
 import us.bringardner.parley.core.util.SocketClient;
@@ -37,6 +38,7 @@ import us.bringardner.parley.core.util.TrustAllCertificates;
  * host name check. The servers accept a plain connection and then start TLS on it, as a mail or
  * FTP server does. The client trusts every certificate, so only the host name check can reject one.
  */
+@Tag("smoke")
 public class TestTlsSockets {
 
 	private static final String PASSWORD = "test-only";

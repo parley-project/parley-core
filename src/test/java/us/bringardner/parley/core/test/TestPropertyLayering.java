@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Tag;
 
 import us.bringardner.parley.core.BaseObject;
 
@@ -13,6 +14,7 @@ import us.bringardner.parley.core.BaseObject;
  *
  * The name is looked up as it is given: nothing is added to it.
  */
+@Tag("smoke")
 public class TestPropertyLayering {
 
 	private static final String BASE = PropBase.class.getName();
